@@ -1,0 +1,362 @@
+.text-m {
+  font-size: 16px;
+}
+
+.text-ml {
+  font-size: 18px;
+}
+
+
+.text-l {
+  font-size: 19px;
+}
+
+.text-xl {
+  font-size: 26px;
+}
+
+.text-xxl {
+  font-size: 36px;
+}
+
+.highlight {
+  color: yellow !important;
+}
+
+
+#initialsInput {
+  width: 7ch;
+  max-width: 40%;
+  display: inline-block;
+  height: 40px;
+  font-size: 22px;
+  text-align: center;
+  padding-left: 0.35em;
+  padding-right: 0.35em;
+}
+
+#grid {
+  border-collapse: separate;
+  border: 3px solid lightgrey;
+}
+
+
+
+#gridDiv {
+  float: none;
+  min-width: 0;
+  min-height: 0;
+  display: block;
+}
+
+/*
+  Game board: one shared min() for width & height => always square, fits iPad 11" without scroll.
+  #page5-main-row is a CSS grid with a defined height so this stays in view.
+*/
+#page5-main-row > #gridDiv {
+  justify-self: center;
+  align-self: center;
+}
+
+#page5.page5-game #gridDiv {
+  background: #000;
+  padding: 5px;
+  border-radius: 4px;
+  box-sizing: border-box;
+  overflow: hidden;
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  position: relative;
+}
+
+#page5.page5-game #gridDiv.grid-click-limit-reached::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.92);
+  z-index: 50;
+  pointer-events: all;
+}
+
+#page5.page5-game #grid {
+  border: 2px solid #fff;
+  border-collapse: collapse;
+  border-spacing: 0;
+  width: auto;
+  height: auto;
+  table-layout: fixed;
+  margin: 0 auto;
+}
+
+/* Row height is set in JS (sizeGridToViewport) so cells stay square; do not use height:auto here. */
+#page5.page5-game #grid tbody,
+#page5.page5-game #grid tr {
+  height: auto;
+}
+
+#page5.page5-game .grid td {
+  border: 1px solid rgba(255, 255, 255, 0.88) !important;
+  background: #000 !important;
+  color: #eee;
+  /* Let gridSearch.js set equal width/height per cell (do not use width/height:auto !important — it overrides inline sizes). */
+  aspect-ratio: 1 / 1;
+  padding: 0 !important;
+  box-sizing: border-box !important;
+  vertical-align: middle;
+}
+
+#page5.page5-game .grid td.highlight {
+  box-shadow: inset 0 0 0 2px #ff7a18;
+  color: inherit !important;
+}
+
+#page5.page5-game #alertGridDiv {
+  color: #ddd;
+}
+
+#alertGridDiv {
+  float: left;
+  width: 730px;
+  text-align: center;
+  padding-top: 70px;
+}
+
+#progress {
+  float: none;
+  margin-left: 0;
+  width: 100%;
+  max-width: 100%;
+}
+
+#bonusProgress {
+  float: left;
+  margin-left: 45px;
+  width: 326px;
+}
+
+#nextTrialButton {
+  display: inline-block;
+  margin-top: 50px;
+}
+
+.grid td {
+  width: 90px;
+  height: 90px;
+  border: 3px solid lightgrey;
+  font-size: 36px;
+  color: black;
+  background-color: white;
+  text-align: center;
+}
+
+.gridEx td {
+  width: 90px;
+  height: 90px;
+  border: 5px solid #0082C1;
+  font-size: 36px;
+}
+
+
+.border-dashed {
+  border-color: gray !important; 
+  border-style: dashed !important;
+}
+
+.border-blink {
+  animation: blink-animation 1s infinite;
+}
+@keyframes blink-animation {
+  0% { border-color: inherit;}
+  50% { border-color: red; border-style: dashed; }
+  100% { border-color: inherit;}
+}
+
+
+
+
+.container {
+  vertical-align: middle;
+}
+
+.tablet {
+  font: 36;
+}
+
+.bt {
+  background: #333;
+  color: #fdfdfd;
+  min-height: 35px;
+  margin: 0;
+  border-radius: 3px;
+  border: 0;
+  line-height: 35px;
+  text-align: center;
+  margin: .5em 0 .5em 0;
+}
+
+a.bt {
+  display: inline;
+  padding: 7px 10px 7px 10px;
+}
+
+.bt:hover {
+  background: #000;
+}
+
+@media only screen and (max-width:480px) {
+  .bt {
+    width: 100%;
+  }
+  a.bt {
+    display: block;
+    padding: 0;
+  }
+}
+
+input[type=radio] {
+  width: 22px;
+  height: 22px;
+  -webkit-border-radius: 22px;
+  -moz-border-radius: 22px;
+  border-radius: 22px;
+  border: 1px solid #bbb;
+  margin: 1px 0 0;
+  /* Match app orange (buttons / volcano) instead of system blue when selected */
+  accent-color: #ff5a00;
+  color: #ff5a00;
+}
+
+input[type=radio]:focus-visible {
+  outline: 2px solid rgba(255, 90, 0, 0.45);
+  outline-offset: 2px;
+}
+
+input[type=checkbox] {
+  accent-color: #ff5a00;
+  color: #ff5a00;
+}
+
+/* SLIDERS */
+input[type=range] {
+  -webkit-appearance: none;
+  margin: 18px 0;
+  width: 100%;
+}
+input[type=range]:focus {
+  outline: none;
+}
+input[type=range]::-webkit-slider-runnable-track {
+  width: 100%;
+  height: 8.4px;
+  cursor: pointer;
+  animate: 0.2s;
+  box-shadow: 1px 1px 1px #000000, 0px 0px 1px #0d0d0d;
+  background: #3071a9;
+  border-radius: 1.3px;
+  border: 0.2px solid #010101;
+}
+input[type=range]::-webkit-slider-thumb {
+  box-shadow: 1px 1px 1px #000000, 0px 0px 1px #0d0d0d;
+  border: 1px solid #000000;
+  height: 36px;
+  width: 36px;
+  border-radius: 3px;
+  background: #ffffff;
+  cursor: pointer;
+  -webkit-appearance: none;
+  margin-top: -14px;
+}
+input[type=range]:focus::-webkit-slider-runnable-track {
+  background: #367ebd;
+}
+input[type=range]::-moz-range-track {
+  width: 100%;
+  height: 8.4px;
+  cursor: pointer;
+  animate: 0.2s;
+  box-shadow: 1px 1px 1px #000000, 0px 0px 1px #0d0d0d;
+  background: #3071a9;
+  border-radius: 1.3px;
+  border: 0.2px solid #010101;
+}
+input[type=range]::-moz-range-thumb {
+  box-shadow: 1px 1px 1px #000000, 0px 0px 1px #0d0d0d;
+  border: 1px solid #000000;
+  height: 36px;
+  width: 36px;
+  border-radius: 3px;
+  background: #ffffff;
+  cursor: pointer;
+}
+input[type=range]::-ms-track {
+  width: 100%;
+  height: 8.4px;
+  cursor: pointer;
+  animate: 0.2s;
+  background: transparent;
+  border-color: transparent;
+  border-width: 16px 0;
+  color: transparent;
+}
+input[type=range]::-ms-fill-lower {
+  background: #2a6495;
+  border: 0.2px solid #010101;
+  border-radius: 2.6px;
+  box-shadow: 1px 1px 1px #000000, 0px 0px 1px #0d0d0d;
+}
+input[type=range]::-ms-fill-upper {
+  background: #3071a9;
+  border: 0.2px solid #010101;
+  border-radius: 2.6px;
+  box-shadow: 1px 1px 1px #000000, 0px 0px 1px #0d0d0d;
+}
+input[type=range]::-ms-thumb {
+  box-shadow: 1px 1px 1px #000000, 0px 0px 1px #0d0d0d;
+  border: 1px solid #000000;
+  height: 36px;
+  width: 36px;
+  border-radius: 3px;
+  background: #ffffff;
+  cursor: pointer;
+}
+input[type=range]:focus::-ms-fill-lower {
+  background: #3071a9;
+}
+input[type=range]:focus::-ms-fill-upper {
+  background: #367ebd;
+}
+
+/* --- Force perfectly square cells + remove SVG baseline gap --- */
+table.grid {
+  border-collapse: collapse;
+  border-spacing: 0;
+  table-layout: fixed;          /* prevents column resizing */
+}
+
+table.grid td {
+  padding: 0 !important;
+  margin: 0 !important;
+  line-height: 0 !important;    /* kills baseline spacing */
+  font-size: 0 !important;      /* kills any text metrics space */
+  vertical-align: middle;
+  text-align: center;
+
+  /* Make cells square — pick ONE of the following approaches */
+
+  /* A) If your grid already has a fixed width, this works well: */
+  aspect-ratio: 1 / 1;
+
+  /* B) If aspect-ratio causes issues, comment it out and hard-set size:
+  width: 60px;
+  height: 60px;
+  */
+}
+
+/* Make the SVG fill the cell and behave like a block (no baseline gap) */
+table.grid td .cell-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
