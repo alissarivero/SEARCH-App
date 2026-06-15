@@ -74,10 +74,13 @@ var customRockSvg = null;
 // VISUAL SETTINGS (NEW)
 // ==============================
 var ROCK_GRAY = "#7a7a7a";
-/** Max inner `<g>` scale; value-mapped `s` is clamped to this. */
-var ROCK_MAX_SCALE = 0.9;
+/** Max inner `<g>` scale; value-mapped `s` is clamped to this (1.0 = full cell). */
+var ROCK_MAX_SCALE = 1.0;
 /** Kernel density (0–1) maps to reward points 0–REWARD_VALUE_MAX; rock size uses this range. */
 var REWARD_VALUE_MAX = 50;
+var BOARD_WEIGHT_MIN = 0.6;
+var BOARD_WEIGHT_MAX = 0.85;
+var BOARD_WEIGHTS_SEED = 27708;
 
 // -----------------------------
 // NEW: circle sizing + collected box animation helpers
@@ -86,8 +89,9 @@ function clamp(v, lo, hi) {
   return Math.max(lo, Math.min(hi, v));
 }
 
-function rewardValueFromKernelY(kernelY) {
-  return Math.max(0, Math.round(kernelY * REWARD_VALUE_MAX));
+function rewardValueFromKernelY(kernelY, boardWeight) {
+  var w = boardWeight == null ? 1 : boardWeight;
+  return Math.max(0, Math.round(kernelY * REWARD_VALUE_MAX * w));
 }
 
 // Map reward value (0..REWARD_VALUE_MAX) to an SVG radius (0..45 within viewBox 0..100).
@@ -104,7 +108,7 @@ function radiusForValue(value) {
 
 function rockScaleForValue(value) {
   var maxRadius = 45;
-  return clamp((radiusForValue(value) / maxRadius) * 0.855, 0.001, ROCK_MAX_SCALE);
+  return clamp(radiusForValue(value) / maxRadius, 0.001, ROCK_MAX_SCALE);
 }
 
 /**
@@ -471,7 +475,7 @@ function loadSvgFromPath(path, onDone) {
 }
 
 var scatterPlacements = [];
-/** Next vertical stack offset (px) inside #collectedBox for rock_collection mode. */
+/** Next vertical stack offset (px) inside #collectedBox for bigger_reward mode. */
 var collectionStackY = 0;
 
 function resetCollectedBoxLayoutState() {
@@ -490,7 +494,7 @@ function scatterOverlaps(x, y, w, h, gap) {
   return false;
 }
 
-/** Rock collection: vertical stack (top of each rock touches bottom of previous). */
+/** Bigger reward: vertical stack (top of each rock touches bottom of previous). */
 function appendScatterRockToBox(box, value, stackY) {
   var bw = box.clientWidth || box.offsetWidth || 200;
   var w = getRockBoxEdgePxForCollectionBox(box);
@@ -559,9 +563,9 @@ function buildShowcaseCollectedBox(sourceBox) {
   var box = document.createElement("div");
   box.id = "roundRockShowcaseBox";
 
-  if (sourceBox.classList.contains("collected-box--rock-collection")) {
-    box.className = "collected-box--rock-collection";
-    return { box: box, mode: "rock_collection" };
+  if (sourceBox.classList.contains("collected-box--bigger-reward")) {
+    box.className = "collected-box--bigger-reward";
+    return { box: box, mode: "bigger_reward" };
   }
 
   box.className = sourceBox.className;
@@ -588,11 +592,11 @@ function getFlyDestinationRect(box, sourceTd, value) {
   var w = getRockBoxEdgePxForCollectionBox(box) || getRockBoxEdgePxForFlyer(sourceTd);
   var useTightH =
     typeof uxMode !== "undefined" &&
-    (uxMode === "rock_collection" || uxMode === "volcano_escape");
+    (uxMode === "bigger_reward" || uxMode === "volcano_escape");
   var metrics = useTightH ? getCollectionRockLayoutMetrics(value, w) : null;
   var h = useTightH ? metrics.slotHeight : w;
 
-  if (box && typeof uxMode !== "undefined" && uxMode === "rock_collection") {
+  if (box && typeof uxMode !== "undefined" && uxMode === "bigger_reward") {
     var ms = document.createElement("div");
     ms.setAttribute("aria-hidden", "true");
     ms.className = "scatter-rock";
@@ -740,7 +744,7 @@ function flyRockToCollectedBoxRun(value, sourceTd, onArrived) {
       buildRockGridCellSurfaceElement(
         value,
         typeof uxMode !== "undefined" &&
-          (uxMode === "rock_collection" || uxMode === "volcano_escape")
+          (uxMode === "bigger_reward" || uxMode === "volcano_escape")
       )
     );
     flyer.style.transform = "translate3d(" + sx2 + "px," + sy2 + "px,0)";
@@ -858,16 +862,16 @@ function setupEscapePathBox() {
   resetCollectedBoxLayoutState();
   box.innerHTML = "";
   box.classList.add("collected-box--escape-path");
-  box.classList.remove("collected-box--rock-collection");
+  box.classList.remove("collected-box--bigger-reward");
 }
 
-function setupRockCollectionBox() {
+function setupBiggerRewardBox() {
   var box = document.getElementById("collectedBox");
   if (!box) return;
   resetCollectedBoxLayoutState();
   box.innerHTML = "";
   box.classList.remove("collected-box--escape-path");
-  box.classList.add("collected-box--rock-collection");
+  box.classList.add("collected-box--bigger-reward");
 }
 
 function resetCollectedVisualForNewTrial() {
@@ -877,26 +881,243 @@ function resetCollectedVisualForNewTrial() {
   if (box) box.innerHTML = "";
 }
 
-function applyUxModeFromForm() {
-  var v = document.getElementById("uxVolcanoEscape");
-  var r = document.getElementById("uxRockCollection");
-  if (v && v.checked) {
-    uxMode = "volcano_escape";
-  } else if (r && r.checked) {
-    uxMode = "rock_collection";
+var UX_CONDITION_COUNTER_KEY = "gridsearch-ux-condition-counter";
+
+function assignUxModeByAlternation() {
+  var n = 0;
+  try {
+    n = parseInt(localStorage.getItem(UX_CONDITION_COUNTER_KEY) || "0", 10);
+    if (isNaN(n)) n = 0;
+  } catch (e) {
+    n = 0;
+  }
+  uxMode = n % 2 === 0 ? "volcano_escape" : "bigger_reward";
+  try {
+    localStorage.setItem(UX_CONDITION_COUNTER_KEY, String(n + 1));
+  } catch (e2) {}
+  return uxMode;
+}
+
+var UX_CONDITION_COUNTER_KEY = "gridsearch-ux-condition-counter";
+var CONDITION_VIDEO_PATHS = {
+  volcano_escape: "images/Volcano-Escape.mp4",
+  bigger_reward: "images/Bigger-Reward.mp4",
+};
+var conditionIntroVideoCompleted = false;
+var conditionVideoGateActive = false;
+var conditionVideoMaxWatchedTime = 0;
+
+function resolveBundledAssetUrl(relativePath) {
+  if (
+    typeof window !== "undefined" &&
+    window.cordova &&
+    window.cordova.file &&
+    window.cordova.file.applicationDirectory
+  ) {
+    return window.cordova.file.applicationDirectory + "www/" + relativePath;
+  }
+  return relativePath;
+}
+
+function getConditionIntroVideoSrc() {
+  var rel = CONDITION_VIDEO_PATHS[uxMode] || CONDITION_VIDEO_PATHS.volcano_escape;
+  return resolveBundledAssetUrl(rel);
+}
+
+function hideConditionVideoOverlays() {
+  var start = document.getElementById("conditionVideoStartOverlay");
+  var err = document.getElementById("conditionVideoErrorOverlay");
+  if (start) start.style.display = "none";
+  if (err) err.style.display = "none";
+}
+
+function showConditionVideoStartOverlay() {
+  var start = document.getElementById("conditionVideoStartOverlay");
+  var err = document.getElementById("conditionVideoErrorOverlay");
+  if (err) err.style.display = "none";
+  if (start) start.style.display = "flex";
+}
+
+function showConditionVideoErrorOverlay(message) {
+  var start = document.getElementById("conditionVideoStartOverlay");
+  var err = document.getElementById("conditionVideoErrorOverlay");
+  var msg = document.getElementById("conditionVideoErrorMessage");
+  if (start) start.style.display = "none";
+  if (msg) msg.textContent = message || "The instruction video could not be loaded.";
+  if (err) err.style.display = "flex";
+}
+
+function resetConditionVideoWatchState() {
+  conditionVideoMaxWatchedTime = 0;
+}
+
+function onConditionIntroVideoTimeUpdate() {
+  var video = document.getElementById("conditionIntroVideo");
+  if (!video || !conditionVideoGateActive) return;
+  if (video.currentTime > conditionVideoMaxWatchedTime + 0.35) {
+    video.currentTime = conditionVideoMaxWatchedTime;
+    return;
+  }
+  if (video.currentTime > conditionVideoMaxWatchedTime) {
+    conditionVideoMaxWatchedTime = video.currentTime;
   }
 }
 
-function getUxConditionFromEndForm() {
-  var v = document.getElementById("uxVolcanoEscapeEnd");
-  var r = document.getElementById("uxRockCollectionEnd");
-  if (v && v.checked) return "volcano_escape";
-  if (r && r.checked) return "rock_collection";
-  return null;
+function hasConditionIntroVideoFinishedNaturally(video) {
+  if (!video) return false;
+  if (!isFinite(video.duration) || video.duration <= 0) return false;
+  return video.currentTime >= video.duration - 0.75;
+}
+
+function stopConditionIntroVideo() {
+  conditionVideoGateActive = false;
+  var page = document.getElementById("pageConditionVideo");
+  var video = document.getElementById("conditionIntroVideo");
+  hideConditionVideoOverlays();
+  if (video) {
+    video.pause();
+    video.removeAttribute("src");
+    video.load();
+  }
+  if (page) page.style.display = "none";
+}
+
+function onConditionIntroVideoEnded() {
+  var video = document.getElementById("conditionIntroVideo");
+  if (!conditionVideoGateActive) return;
+  if (!hasConditionIntroVideoFinishedNaturally(video)) {
+    if (video) video.play().catch(function () {});
+    return;
+  }
+  conditionVideoGateActive = false;
+  conditionIntroVideoCompleted = true;
+  stopConditionIntroVideo();
+  showCompCheckPage(true);
+}
+
+function onConditionIntroVideoError() {
+  if (!conditionVideoGateActive) return;
+  var video = document.getElementById("conditionIntroVideo");
+  if (video) video.pause();
+  showConditionVideoErrorOverlay(
+    "The instruction video could not be loaded from this device. Check that the app was installed with its video files, then tap Try again."
+  );
+}
+
+function beginConditionIntroVideoPlayback() {
+  var video = document.getElementById("conditionIntroVideo");
+  if (!video || !conditionVideoGateActive) return;
+  hideConditionVideoOverlays();
+  resetConditionVideoWatchState();
+  var playPromise = video.play();
+  if (playPromise && typeof playPromise.catch === "function") {
+    playPromise.catch(function () {
+      showConditionVideoStartOverlay();
+    });
+  }
+}
+
+function loadAndPlayConditionIntroVideo() {
+  var page = document.getElementById("pageConditionVideo");
+  var video = document.getElementById("conditionIntroVideo");
+  if (!page || !video) {
+    alert("Instruction video player is missing. Reinstall the app from a fresh build.");
+    return;
+  }
+
+  conditionIntroVideoCompleted = false;
+  conditionVideoGateActive = true;
+  hideAllExperimentPages();
+  hideConditionVideoOverlays();
+  page.style.display = "block";
+  resetConditionVideoWatchState();
+
+  var src = getConditionIntroVideoSrc();
+  var loadSettled = false;
+  var loadTimeoutId = null;
+
+  var settleReady = function () {
+    if (loadSettled || !conditionVideoGateActive) return;
+    loadSettled = true;
+    if (loadTimeoutId != null) {
+      clearTimeout(loadTimeoutId);
+      loadTimeoutId = null;
+    }
+    video.removeEventListener("loadeddata", settleReady);
+    video.removeEventListener("canplay", settleReady);
+    beginConditionIntroVideoPlayback();
+  };
+
+  video.removeEventListener("loadeddata", settleReady);
+  video.removeEventListener("canplay", settleReady);
+  video.addEventListener("loadeddata", settleReady);
+  video.addEventListener("canplay", settleReady);
+
+  loadTimeoutId = setTimeout(function () {
+    if (!loadSettled && conditionVideoGateActive) {
+      onConditionIntroVideoError();
+    }
+  }, 20000);
+
+  video.src = src;
+  video.currentTime = 0;
+  video.load();
+}
+
+function playConditionIntroVideo() {
+  loadAndPlayConditionIntroVideo();
+}
+
+function preloadConditionIntroVideos() {
+  var paths = [CONDITION_VIDEO_PATHS.volcano_escape, CONDITION_VIDEO_PATHS.bigger_reward];
+  for (var i = 0; i < paths.length; i++) {
+    var link = document.createElement("link");
+    link.rel = "preload";
+    link.as = "video";
+    link.href = resolveBundledAssetUrl(paths[i]);
+    document.head.appendChild(link);
+  }
+}
+
+function bindConditionIntroVideoHandlers() {
+  var video = document.getElementById("conditionIntroVideo");
+  if (!video || video.dataset.isrcBound === "1") return;
+  video.dataset.isrcBound = "1";
+  video.addEventListener("ended", onConditionIntroVideoEnded);
+  video.addEventListener("error", onConditionIntroVideoError);
+  video.addEventListener("timeupdate", onConditionIntroVideoTimeUpdate);
+  video.addEventListener("seeking", onConditionIntroVideoTimeUpdate);
+  video.addEventListener("pause", function () {
+    if (!conditionVideoGateActive || video.ended) return;
+    if (hasConditionIntroVideoFinishedNaturally(video)) return;
+    var resume = video.play();
+    if (resume && typeof resume.catch === "function") {
+      resume.catch(function () {
+        showConditionVideoStartOverlay();
+      });
+    }
+  });
+
+  var startBtn = document.getElementById("conditionVideoStartBtn");
+  if (startBtn) {
+    startBtn.addEventListener(clickEventType, function () {
+      beginConditionIntroVideoPlayback();
+    });
+  }
+  var retryBtn = document.getElementById("conditionVideoRetryBtn");
+  if (retryBtn) {
+    retryBtn.addEventListener(clickEventType, function () {
+      loadAndPlayConditionIntroVideo();
+    });
+  }
+}
+
+function applyUxModeFromForm() {
+  syncCollectedBoxToUxMode();
 }
 
 function resetTesterNotesForm() {
-  var ids = ["uxVolcanoEscapeEnd", "uxRockCollectionEnd", "option-a-included", "option-a-not-included"];
+  var ids = ["option-a-included", "option-a-not-included"];
   for (var i = 0; i < ids.length; i++) {
     var el = document.getElementById(ids[i]);
     if (el) el.checked = false;
@@ -906,7 +1127,6 @@ function resetTesterNotesForm() {
 }
 
 function syncCollectedBoxToUxMode() {
-  applyUxModeFromForm();
   var mainRow = document.getElementById("page5-main-row");
   var rightCol = document.getElementById("page5-right-column");
   var page5 = document.getElementById("page5");
@@ -915,8 +1135,8 @@ function syncCollectedBoxToUxMode() {
   if (rightCol) rightCol.classList.toggle("page5-right-column--volcano-escape", ve);
   if (page5) page5.classList.toggle("page5-game--volcano-escape", ve);
   document.body.classList.toggle("page5-volcano-escape-active", ve);
-  if (uxMode === "rock_collection") {
-    setupRockCollectionBox();
+  if (uxMode === "bigger_reward") {
+    setupBiggerRewardBox();
   } else {
     setupEscapePathBox();
   }
@@ -944,7 +1164,6 @@ var SCORED_ROUNDS = 6,
   ),
   currentEnv = envOrder[0],
   environmentList = [],
-  scale = [],
   //Color parameters for heatmap (kept for compatibility; no longer used for circle color)
   colors = ["#fff7ec", "#fee8c8", "#fdd49e", "#fdbb84", "#fc8d59", "#ef6548", "#d7301f", "#b30000", "#7f0000"],
   heatmapColor =
@@ -955,6 +1174,32 @@ var SCORED_ROUNDS = 6,
           .range(colors)
       : null,
   testerNotes = {};
+
+function resolveBoardWeights() {
+  if (typeof boardWeights !== "undefined" && boardWeights && boardWeights.length === totalTrialsNumber) {
+    return boardWeights.slice();
+  }
+  console.warn("boardWeights not loaded; using seeded fallback.");
+  if (typeof KernelPrng !== "undefined" && KernelPrng.generateBoardWeights) {
+    return KernelPrng.generateBoardWeights(totalTrialsNumber, BOARD_WEIGHT_MIN, BOARD_WEIGHT_MAX, BOARD_WEIGHTS_SEED);
+  }
+  return [
+    0.6485135527560487, 0.6409397617331706, 0.7776145372423343, 0.629817130882293, 0.7638831649906933,
+    0.6837270102347247, 0.6548150721588172,
+  ];
+}
+
+function getBoardWeightForTrial(trialCounter) {
+  return BOARD_WEIGHTS[trialCounter];
+}
+
+function buildBoardWeightByTrial() {
+  return BOARD_WEIGHTS.slice();
+}
+
+var BOARD_WEIGHTS = resolveBoardWeights();
+var boardWeightByTrial = buildBoardWeightByTrial();
+var scale = boardWeightByTrial;
 
 /** Second comprehension page: outcome per question. */
 var rockQuizResponses = { q1: null, q2: null, q3: null, q1_why: null };
@@ -1036,8 +1281,12 @@ function checkRockQuizAnswers() {
   clickStart("page3", "page4");
 }
 
-/** Show comprehension check (page3) after practice or from sidebar Continue. */
-function showCompCheckPage() {
+/** Show comprehension check (page3) after the intro video has finished. */
+function showCompCheckPage(videoGateBypass) {
+  if (!videoGateBypass && !conditionIntroVideoCompleted) {
+    playConditionIntroVideo();
+    return;
+  }
   resetRockQuizState();
   hideAllExperimentPages();
   var page3 = document.getElementById("page3");
@@ -1066,6 +1315,24 @@ var giftboxConfettiAnimId = null;
 var giftboxConfettiParticles = null;
 var GIFTBOX_INTRO_MS = 6000;
 var GIFTBOX_CELEBRATE_MS = 5000;
+var FOLLOW_UP_GAME_COUNTER_KEY = "gridsearch-follow-up-game-counter";
+var followUpGameAssignment = null;
+var LIKING_INTRO_MS = 20000;
+var LIKING_QUESTION_MS = 5000;
+var likingQuestionsCollect = { responses: [] };
+var likingQuestionsStepIndex = 0;
+var likingQuestionsStepTimeoutId = null;
+var likingQuestionsStartEpochMs = null;
+var likingPendingResponse = null;
+var LIKING_QUESTIONS_STEPS = [
+  { type: "image", src: "images/likert_scale.png", durationMs: LIKING_INTRO_MS, stepId: "likert_intro" },
+  { type: "image", src: "images/candy_liking.png", durationMs: LIKING_QUESTION_MS, stepId: "candy_liking" },
+  { type: "likert", src: "images/likert_scale.png", stepId: "likert_candy" },
+  { type: "image", src: "images/candy_dirt_liking.png", durationMs: LIKING_QUESTION_MS, stepId: "candy_dirt_liking" },
+  { type: "likert", src: "images/likert_scale.png", stepId: "likert_candy_dirt" },
+  { type: "image", src: "images/game_liking.png", durationMs: LIKING_QUESTION_MS, stepId: "game_liking" },
+  { type: "likert", src: "images/likert_scale.png", stepId: "likert_game" },
+];
 /** Epoch (ms) when trial 1 grid is shown; click timestamps are relative across the full session. */
 var gridStartEpochMs = null;
 /** Set when experimenter ends the grid session from the between-round screen. */
@@ -1084,7 +1351,6 @@ var MIN_SCORED_BOARDS_FOR_EARLY_END_GIFTBOX = 3;
 
 //Populate data collectors with empty arrays
 for (var i = 0; i < totalTrialsNumber; i++) {
-  scale[i] = randomNum(30, 40);
   scoretotal[i] = 0;
   gridMax[i] = 0;
   tscollect[i] = [];
@@ -1113,7 +1379,7 @@ var condition,
   yout,
   zout,
   optimaGuess,
-  uxMode = "rock_collection",
+  uxMode = "bigger_reward",
   conditionBeginning = null,
   conditionEnd = null;
 
@@ -1186,7 +1452,7 @@ function assignScenario() {
 
     clicks = horizon; //set initial number of clicks to horizon
 
-    applyUxModeFromForm();
+    assignUxModeByAlternation();
     conditionBeginning = uxMode;
     applyKernelMapFromForm();
     applySessionModeFromForm();
@@ -1198,7 +1464,7 @@ function assignScenario() {
       environmentList[envOrder[i]] = initialEnvsLocal[envOrder[i]];
     }
 
-    showCompCheckPage();
+    playConditionIntroVideo();
   } else {
     alert("Please fill in all required fields.");
   }
@@ -1208,8 +1474,8 @@ var init = [];
 
 function applyPage5UxLayout() {
   applyUxModeFromForm();
-  if (uxMode === "rock_collection") {
-    setupRockCollectionBox();
+  if (uxMode === "bigger_reward") {
+    setupBiggerRewardBox();
   } else {
     setupEscapePathBox();
   }
@@ -1260,11 +1526,9 @@ function bootGridSearchAfterCordova() {
   if (inlineVolcano) fitSvgViewBoxToVisibleContent(inlineVolcano);
 
   ensureCollectedBoxSlots();
-
-  var uxRadios = document.querySelectorAll('input[name="ux-condition"]');
-  for (var i = 0; i < uxRadios.length; i++) {
-    uxRadios[i].addEventListener("change", syncCollectedBoxToUxMode);
-  }
+  preloadConditionIntroVideos();
+  bindConditionIntroVideoHandlers();
+  bindLikingQuestionsHandlers();
 
   window.addEventListener("resize", function () {
     requestAnimationFrame(sizeGridToViewport);
@@ -1291,7 +1555,7 @@ function setButtonHandlers() {
   bind("finishButton", function () { onButtonFinishPressed(); });
   bind("nextTrialButton", function () {
     if (trialCounter >= totalTrialsNumber - 1 && clicks <= 0) {
-      startGiftboxGame();
+      startFollowUpGame();
       return;
     }
     nexttrial();
@@ -1305,7 +1569,6 @@ function setButtonHandlers() {
     applyPage5UxLayout();
   });
   bind("buttonInstructionsCheck", function () { checkRockQuizAnswers(); });
-  bind("buttonGoToPageThree", function () { clickStart("page2", "page3"); });
   bind("buttonGoToBonusLevel", function () { nextBonusLevelStep(); });
   bind("buttonNextBonus", function () { saveBonusStep(); });
   bind("buttonInstructions", function () { onButtonInstructionsPressed(); });
@@ -1363,7 +1626,7 @@ function onButtonInstructionsPressed() {
     instructionsCounter++;
   } else if (instructionsCounter == 1) {
     if (clicks > 0) {
-      alert("Please use all " + horizon + " clicks to explore the board.");
+      alert("Please use all " + horizon + " clicks to explore the map.");
       return;
     }
     gridDeactivated = true;
@@ -1383,18 +1646,13 @@ function onButtonInstructionsPressed() {
 }
 
 function onButtonFinishPressed() {
-  var conditionEndVal = getUxConditionFromEndForm();
-  if (conditionEndVal == null) {
-    return alert("Please select the condition.");
-  }
-
   var optionA = document.querySelector('input[name="option-a"]:checked');
   if (optionA == null) {
     return alert("Fill option A!");
   }
 
   var notes = document.getElementById("tester-notes").value;
-  conditionEnd = conditionEndVal;
+  conditionEnd = uxMode;
 
   testerNotes = {
     "option-a": parseInt(optionA.value),
@@ -1563,7 +1821,7 @@ function showRoundRockShowcaseThen(onDone) {
   }
 
   applyUxModeFromForm();
-  var isRockCollection = srcBox.classList.contains("collected-box--rock-collection");
+  var isBiggerReward = srcBox.classList.contains("collected-box--bigger-reward");
 
   var overlay = document.createElement("div");
   overlay.className = "round-rock-showcase";
@@ -1571,7 +1829,7 @@ function showRoundRockShowcaseThen(onDone) {
   var panel = document.createElement("div");
   panel.className =
     "round-rock-showcase__panel" +
-    (isRockCollection ? " round-rock-showcase__panel--rock-collection" : " round-rock-showcase__panel--volcano-escape");
+    (isBiggerReward ? " round-rock-showcase__panel--bigger-reward" : " round-rock-showcase__panel--volcano-escape");
 
   var title = document.createElement("div");
   title.className = "round-rock-showcase__title";
@@ -1589,7 +1847,7 @@ function showRoundRockShowcaseThen(onDone) {
   document.body.appendChild(overlay);
 
   requestAnimationFrame(function () {
-    if (built.mode === "rock_collection") {
+    if (built.mode === "bigger_reward") {
       rebuildScatterRocksInShowcaseBox(showcaseBox, srcBox);
     }
     overlay.classList.add("is-visible");
@@ -1635,7 +1893,7 @@ function applyEarlyEndSessionChoice(choice) {
   if (choice === "complete") {
     goToTesterNotesScreen();
   } else if (choice === "giftbox") {
-    startGiftboxGame();
+    startFollowUpGame();
   }
 }
 
@@ -1649,6 +1907,7 @@ function goToTesterNotesScreen() {
     giftboxIntroTimeoutId = null;
   }
   resetGiftboxClickTarget();
+  stopLikingQuestionsGame();
   hideEndSessionEarlyChooser();
   hideAllExperimentPages();
   var page7 = document.getElementById("page7");
@@ -1656,6 +1915,7 @@ function goToTesterNotesScreen() {
   document.body.classList.remove("game-play-active");
   document.body.classList.remove("page5-volcano-escape-active");
   document.body.classList.remove("giftbox-game-active");
+  document.body.classList.remove("liking-questions-active");
   window.scrollTo(0, 0);
 }
 
@@ -1681,6 +1941,32 @@ function bindEndSessionEarlyChooserButtons() {
   bind("endSessionEarlyReturnBtn", "return");
 }
 
+function getBetweenRoundsCompletionHtml(remaining) {
+  var conditionLine;
+  if (uxMode === "bigger_reward") {
+    conditionLine =
+      "I wonder how big the rocks you'll get this time are, and what sized prize you'll get in the end.";
+  } else {
+    conditionLine =
+      "I wonder how big the rocks you'll get this time are, and how far you'll get away from the volcano.";
+  }
+  var mapsLeftLine;
+  if (remaining === 1) {
+    mapsLeftLine = "There is <b>1</b> more map to play.";
+  } else {
+    mapsLeftLine = "There are <b>" + remaining + "</b> more maps to play.";
+  }
+  return (
+    '<br><br><br><br><h1 class="text-xl">Great job! Time for a new map.</h1>' +
+    '<p class="text-l">' +
+    conditionLine +
+    "</p>" +
+    '<p class="text-l">' +
+    mapsLeftLine +
+    "</p><br><br><br>"
+  );
+}
+
 function runPage5EndOfBoardUI() {
   showRoundRockShowcaseThen(function () {
     clickStart("page5", "page5finished");
@@ -1698,14 +1984,8 @@ function runPage5EndOfBoardUI() {
     } else if (remaining === 0) {
       completionDiv =
         '<br><br><br><br><h1 class="text-xl">You finished the final round.</h1><br><br><br>';
-    } else if (remaining === 1) {
-      completionDiv =
-        '<br><br><br><br><h1 class="text-xl">You finished this round. There is <b>1</b> more round to play.</h1><br><br><br>';
     } else {
-      completionDiv =
-        '<br><br><br><br><h1 class="text-xl">You finished this round. There are <b>' +
-        remaining +
-        "</b> more rounds to play.</h1><br><br><br>";
+      completionDiv = getBetweenRoundsCompletionHtml(remaining);
     }
     change("trials", completionDiv);
     setGridClickLimitOverlayVisible(clicks <= 0);
@@ -1768,7 +2048,7 @@ function onCellTapped(cell) {
   ycollect[trialCounter][investigationIndex] = cell.y;
   yKernelCollect[trialCounter][investigationIndex] = cell.kernelY;
   zcollect[trialCounter][investigationIndex] = cell.rewardValue;
-  zcollectScaled[trialCounter][investigationIndex] = cell.rewardValue;
+  zcollectScaled[trialCounter][investigationIndex] = cell.baseRewardValue;
 
   // update score
   scorecurrent = cell.rewardValue;
@@ -1895,11 +2175,14 @@ function onConfidenceSliderChange() {
 ////////////////////////////////////////
 // Cell class
 ////////////////////////////////////////
-function Cell(x, y, kernelY) {
+function Cell(x, y, kernelY, boardWeight) {
   this.x = x;
   this.y = y;
   this.kernelY = kernelY;
-  this.rewardValue = rewardValueFromKernelY(kernelY);
+  this.boardWeight = boardWeight == null ? 1 : boardWeight;
+  this.baseRewardValue = rewardValueFromKernelY(kernelY, 1);
+  this.rewardValue = rewardValueFromKernelY(kernelY, this.boardWeight);
+  this.scaledValue = this.baseRewardValue;
   this.history = [];
 
   this.getTd = function () {
@@ -1999,10 +2282,11 @@ function Cell(x, y, kernelY) {
     }
     console.log("trialCounter in updateEnvironment() is: " + trialCounter);
     var env = environmentList[envOrder[trialCounter]];
+    var boardWeight = getBoardWeightForTrial(trialCounter);
     for (var k = 0; k <= 63; k++) {
       var x = env[k].x1;
       var y = env[k].x2;
-      var cell = new Cell(x, y, env[k].y);
+      var cell = new Cell(x, y, env[k].y, boardWeight);
       Cell.cells[x][y] = cell;
     }
   };
@@ -2038,7 +2322,7 @@ function nexttrial() {
   console.log("nexttrial called");
 
   if (trialCounter >= totalTrialsNumber - 1) {
-    startGiftboxGame();
+    startFollowUpGame();
     return;
   }
 
@@ -2265,6 +2549,238 @@ function onGiftboxClicked() {
   }, 400);
 }
 
+function assignFollowUpGameByAlternation() {
+  var n = 0;
+  try {
+    n = parseInt(localStorage.getItem(FOLLOW_UP_GAME_COUNTER_KEY) || "0", 10);
+    if (isNaN(n)) n = 0;
+  } catch (e) {
+    n = 0;
+  }
+  followUpGameAssignment = n % 2 === 0 ? "giftbox" : "liking_questions";
+  try {
+    localStorage.setItem(FOLLOW_UP_GAME_COUNTER_KEY, String(n + 1));
+  } catch (e2) {}
+  return followUpGameAssignment;
+}
+
+function startFollowUpGame() {
+  var game = assignFollowUpGameByAlternation();
+  if (game === "liking_questions") {
+    startLikingQuestionsGame();
+  } else {
+    startGiftboxGame();
+  }
+}
+
+function clearLikingQuestionsStepTimeout() {
+  if (likingQuestionsStepTimeoutId != null) {
+    window.clearTimeout(likingQuestionsStepTimeoutId);
+    likingQuestionsStepTimeoutId = null;
+  }
+}
+
+function resetLikertFaceSelection() {
+  var hits = document.querySelectorAll(".likert-face-hit");
+  for (var i = 0; i < hits.length; i++) {
+    hits[i].classList.remove("likert-face-hit--selected");
+  }
+}
+
+function setLikingQuestionsLikertOverlayVisible(visible) {
+  var overlay = document.getElementById("likertClickOverlay");
+  if (!overlay) return;
+  overlay.style.display = visible ? "block" : "none";
+  overlay.setAttribute("aria-hidden", visible ? "false" : "true");
+  if (!visible) resetLikertFaceSelection();
+}
+
+function getLikertChoiceDisplayLabel(label) {
+  var labels = {
+    really_like: "Really Like",
+    like: "Like",
+    okay: "Okay",
+    dont_like: "Don't Like",
+    really_dont_like: "Really Don't Like",
+  };
+  return labels[label] || label;
+}
+
+function hideLikertAnswerChooser() {
+  var chooser = document.getElementById("likertAnswerChooser");
+  if (!chooser) return;
+  chooser.classList.remove("is-visible");
+  chooser.style.display = "none";
+  chooser.setAttribute("aria-hidden", "true");
+}
+
+function showLikertAnswerChooser(displayLabel) {
+  var chooser = document.getElementById("likertAnswerChooser");
+  var title = document.getElementById("likertAnswerChooserTitle");
+  if (title) title.textContent = displayLabel || "";
+  if (!chooser) return;
+  chooser.style.display = "flex";
+  chooser.classList.add("is-visible");
+  chooser.setAttribute("aria-hidden", "false");
+}
+
+function clearLikingPendingResponse() {
+  likingPendingResponse = null;
+  hideLikertAnswerChooser();
+}
+
+function confirmLikingPendingResponse() {
+  if (!likingPendingResponse) return;
+  var step = LIKING_QUESTIONS_STEPS[likingQuestionsStepIndex];
+  if (!step || step.type !== "likert") {
+    clearLikingPendingResponse();
+    return;
+  }
+
+  var ts =
+    likingQuestionsStartEpochMs == null ? 0 : Math.max(0, Date.now() - likingQuestionsStartEpochMs);
+  likingQuestionsCollect.responses.push({
+    stepId: step.stepId,
+    value: likingPendingResponse.value,
+    label: likingPendingResponse.label,
+    timestamp_ms: ts,
+  });
+
+  clearLikingPendingResponse();
+  window.setTimeout(advanceLikingQuestionsStep, 150);
+}
+
+function onLikertAnswerChangePressed() {
+  clearLikingPendingResponse();
+  resetLikertFaceSelection();
+}
+
+function finishLikingQuestionsGame() {
+  clearLikingQuestionsStepTimeout();
+  clearLikingPendingResponse();
+  setLikingQuestionsLikertOverlayVisible(false);
+  var page = document.getElementById("pageLikingQuestions");
+  if (page) page.style.display = "none";
+  document.body.classList.remove("liking-questions-active");
+  clickStart("pageLikingQuestions", "page6");
+}
+
+function advanceLikingQuestionsStep() {
+  clearLikingQuestionsStepTimeout();
+  likingQuestionsStepIndex += 1;
+  if (likingQuestionsStepIndex >= LIKING_QUESTIONS_STEPS.length) {
+    finishLikingQuestionsGame();
+    return;
+  }
+  runLikingQuestionsStep();
+}
+
+function onLikertFaceClicked(evt) {
+  if (likingPendingResponse) return;
+  if (likingQuestionsStepIndex < 0 || likingQuestionsStepIndex >= LIKING_QUESTIONS_STEPS.length) return;
+  var step = LIKING_QUESTIONS_STEPS[likingQuestionsStepIndex];
+  if (!step || step.type !== "likert") return;
+  var btn = evt.currentTarget;
+  if (!btn) return;
+  var value = parseInt(btn.getAttribute("data-likert-value"), 10);
+  var label = btn.getAttribute("data-likert-label") || "";
+  if (isNaN(value)) return;
+
+  resetLikertFaceSelection();
+  btn.classList.add("likert-face-hit--selected");
+
+  likingPendingResponse = { value: value, label: label };
+  showLikertAnswerChooser(getLikertChoiceDisplayLabel(label));
+}
+
+function runLikingQuestionsStep() {
+  var step = LIKING_QUESTIONS_STEPS[likingQuestionsStepIndex];
+  if (!step) {
+    finishLikingQuestionsGame();
+    return;
+  }
+
+  var img = document.getElementById("likingQuestionsImage");
+  if (!img) {
+    finishLikingQuestionsGame();
+    return;
+  }
+
+  img.src = step.src;
+  if (step.type === "image") {
+    setLikingQuestionsLikertOverlayVisible(false);
+    likingQuestionsStepTimeoutId = window.setTimeout(advanceLikingQuestionsStep, step.durationMs);
+    return;
+  }
+
+  if (step.type === "likert") {
+    setLikingQuestionsLikertOverlayVisible(true);
+  }
+}
+
+function stopLikingQuestionsGame() {
+  clearLikingQuestionsStepTimeout();
+  clearLikingPendingResponse();
+  setLikingQuestionsLikertOverlayVisible(false);
+  var page = document.getElementById("pageLikingQuestions");
+  if (page) page.style.display = "none";
+  document.body.classList.remove("liking-questions-active");
+}
+
+function startLikingQuestionsGame() {
+  if (giftboxIntroTimeoutId != null) {
+    window.clearTimeout(giftboxIntroTimeoutId);
+    giftboxIntroTimeoutId = null;
+  }
+  hideEndSessionEarlyChooser();
+
+  likingQuestionsCollect = { responses: [] };
+  likingQuestionsStepIndex = 0;
+  likingQuestionsStartEpochMs = Date.now();
+  clearLikingPendingResponse();
+  clearLikingQuestionsStepTimeout();
+
+  var p5 = document.getElementById("page5");
+  var p5f = document.getElementById("page5finished");
+  var pg = document.getElementById("pageGiftbox");
+  var celebrate = document.getElementById("pageGiftboxCelebrate");
+  var likingPage = document.getElementById("pageLikingQuestions");
+  if (p5) p5.style.display = "none";
+  if (p5f) p5f.style.display = "none";
+  if (pg) pg.style.display = "none";
+  if (celebrate) celebrate.style.display = "none";
+  if (likingPage) likingPage.style.display = "flex";
+
+  document.body.classList.remove("game-play-active");
+  document.body.classList.remove("page5-volcano-escape-active");
+  document.body.classList.remove("page5finished-active");
+  document.body.classList.remove("giftbox-game-active");
+  document.body.classList.add("liking-questions-active");
+  window.scrollTo(0, 0);
+
+  runLikingQuestionsStep();
+}
+
+function bindLikingQuestionsHandlers() {
+  var hits = document.querySelectorAll(".likert-face-hit");
+  for (var i = 0; i < hits.length; i++) {
+    if (hits[i].dataset.likingBound === "1") continue;
+    hits[i].dataset.likingBound = "1";
+    hits[i].addEventListener(clickEventType, onLikertFaceClicked);
+  }
+
+  var yesBtn = document.getElementById("likertAnswerYesBtn");
+  if (yesBtn && yesBtn.dataset.likingBound !== "1") {
+    yesBtn.dataset.likingBound = "1";
+    yesBtn.addEventListener(clickEventType, confirmLikingPendingResponse);
+  }
+  var changeBtn = document.getElementById("likertAnswerChangeBtn");
+  if (changeBtn && changeBtn.dataset.likingBound !== "1") {
+    changeBtn.dataset.likingBound = "1";
+    changeBtn.addEventListener(clickEventType, onLikertAnswerChangePressed);
+  }
+}
+
 function csvEscapeCell(v) {
   if (v == null || typeof v === "undefined") return "";
   if (v instanceof Date) return csvEscapeCell(v.toISOString());
@@ -2334,15 +2850,24 @@ function buildExperimentCsvFromPayload(data) {
     }
   }
   if (data.scale != null) lines.push("scale," + csvEscapeCell(data.scale));
+  if (data.boardWeights != null) lines.push("boardWeights," + csvEscapeCell(data.boardWeights));
+  if (data.boardWeightByTrial != null) lines.push("boardWeightByTrial," + csvEscapeCell(data.boardWeightByTrial));
   if (data.envOrder != null) lines.push("envOrder," + csvEscapeCell(data.envOrder));
   if (data.bonusLevel != null) lines.push("bonusLevel," + csvEscapeCell(data.bonusLevel));
   if (data.giftboxCollect != null) {
     var gbTs = data.giftboxCollect.timestamps || [];
     lines.push("bonus_rock_click_count," + csvEscapeCell(gbTs.length));
   }
+  if (data.followUpGameAssignment != null) {
+    lines.push("followUpGameAssignment," + csvEscapeCell(data.followUpGameAssignment));
+  }
+  if (data.likingQuestionsCollect != null) {
+    var lq = data.likingQuestionsCollect.responses || [];
+    lines.push("liking_questions_response_count," + csvEscapeCell(lq.length));
+  }
 
   lines.push("");
-  lines.push("trial,click,timestamp_ms,grid_x,grid_y,kernel_y,reward_value");
+  lines.push("trial,click,timestamp_ms,grid_x,grid_y,kernel_y,reward_value,board_weight");
 
   var sh = data.searchHistory || {};
   var tc = sh.tscollect || [];
@@ -2350,9 +2875,11 @@ function buildExperimentCsvFromPayload(data) {
   var yc = sh.ycollect || [];
   var yk = sh.yKernelCollect || [];
   var zc = sh.zcollect || [];
+  var weightsByTrial = data.boardWeightByTrial || data.scale || [];
 
   for (var t = 0; t < tc.length; t++) {
     if (!tc[t]) continue;
+    var trialWeight = weightsByTrial[t] != null ? weightsByTrial[t] : "";
     for (var c = 0; c < tc[t].length; c++) {
       lines.push(
         [
@@ -2363,6 +2890,7 @@ function buildExperimentCsvFromPayload(data) {
           csvEscapeCell(yc[t] && yc[t][c]),
           csvEscapeCell(yk[t] && yk[t][c]),
           csvEscapeCell(zc[t] && zc[t][c]),
+          csvEscapeCell(trialWeight),
         ].join(",")
       );
     }
@@ -2374,6 +2902,22 @@ function buildExperimentCsvFromPayload(data) {
   var giftTs = gb.timestamps || [];
   for (var gi = 0; gi < giftTs.length; gi++) {
     lines.push(["bonus_rock", String(gi), csvEscapeCell(giftTs[gi])].join(","));
+  }
+
+  lines.push("");
+  lines.push("liking_step,likert_value,likert_label,timestamp_ms");
+  var lqData = data.likingQuestionsCollect || {};
+  var lqResponses = lqData.responses || [];
+  for (var li = 0; li < lqResponses.length; li++) {
+    var lr = lqResponses[li];
+    lines.push(
+      [
+        csvEscapeCell(lr.stepId),
+        csvEscapeCell(lr.value),
+        csvEscapeCell(lr.label),
+        csvEscapeCell(lr.timestamp_ms),
+      ].join(",")
+    );
   }
 
   lines.push("");
@@ -2614,11 +3158,15 @@ function senddata() {
     endedSessionEarly: endedSessionEarly,
     endedSessionEarlyAfterRound: endedSessionEarlyAfterRound,
     endedSessionEarlyScoredBoards: endedSessionEarlyScoredBoards,
-    scale: scale,
+    boardWeights: BOARD_WEIGHTS,
+    boardWeightByTrial: boardWeightByTrial,
+    scale: boardWeightByTrial,
     envOrder: envOrder,
     searchHistory: searchHistory,
     bonusLevel: bonusCollect,
     giftboxCollect: giftboxCollect,
+    followUpGameAssignment: followUpGameAssignment,
+    likingQuestionsCollect: likingQuestionsCollect,
     age: age,
     gender: gender,
     initials: initials,
@@ -2644,13 +3192,14 @@ function senddata() {
 
 var EXPERIMENT_PAGE_IDS = [
   "page1",
-  "page2",
+  "pageConditionVideo",
   "page3",
   "page4",
   "page5",
   "page5finished",
   "pageGiftbox",
   "pageGiftboxCelebrate",
+  "pageLikingQuestions",
   "page6",
   "page7",
 ];
@@ -2697,6 +3246,12 @@ function resetGridSearchSession() {
   gridStartEpochMs = null;
   giftboxCollect = { timestamps: [] };
   giftboxStartEpochMs = null;
+  followUpGameAssignment = null;
+  likingQuestionsCollect = { responses: [] };
+  likingQuestionsStepIndex = 0;
+  likingQuestionsStartEpochMs = null;
+  likingPendingResponse = null;
+  stopLikingQuestionsGame();
   bonusCollect = { bonusCells: [], finalChosenCell: null };
   bonusLevelStep = 0;
   bonusCells = [];
@@ -2713,6 +3268,8 @@ function resetGridSearchSession() {
   endedSessionEarlyAfterRound = null;
   endedSessionEarlyScoredBoards = null;
   environmentList = [];
+  conditionIntroVideoCompleted = false;
+  stopConditionIntroVideo();
   envOrder = getRandomSubarray(
     [
       0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
@@ -2723,7 +3280,6 @@ function resetGridSearchSession() {
   currentEnv = envOrder[0];
 
   for (var i = 0; i < totalTrialsNumber; i++) {
-    scale[i] = randomNum(30, 40);
     scoretotal[i] = 0;
     gridMax[i] = 0;
     tscollect[i] = [];

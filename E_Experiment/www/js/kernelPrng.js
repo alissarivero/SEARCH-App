@@ -77,10 +77,28 @@
     return out;
   }
 
+  /**
+   * Generate uniform board weights in [minW, maxW].
+   * @param {number} count
+   * @param {number} minW
+   * @param {number} maxW
+   * @param {number} [seed]
+   */
+  function generateBoardWeights(count, minW, maxW, seed) {
+    seed = seed == null ? DEFAULT_SEED : seed >>> 0;
+    var rand = mulberry32(seed);
+    var out = [];
+    for (var i = 0; i < count; i++) {
+      out.push(Math.min(maxW, Math.max(minW, minW + rand() * (maxW - minW))));
+    }
+    return out;
+  }
+
   return {
     DEFAULT_SEED: DEFAULT_SEED,
     mulberry32: mulberry32,
     shuffleInPlace: shuffleInPlace,
     buildRandomKernelFromSmooth: buildRandomKernelFromSmooth,
+    generateBoardWeights: generateBoardWeights,
   };
 });

@@ -3,7 +3,7 @@
 
 <head>
     <meta charset="utf-8">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self' app: cdvfile: gap: blob: data: content: 'unsafe-inline' 'unsafe-eval'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: content: cdvfile: blob:; media-src *;">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self' app: cdvfile: gap: blob: data: content: 'unsafe-inline' 'unsafe-eval'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: content: cdvfile: blob:; media-src 'self' app: cdvfile: blob: data: content:;">
     <meta name="format-detection" content="telephone=no">
     <meta name="msapplication-tap-highlight" content="no">
     <meta name="viewport" content="user-scalable=no, initial-scale=1, maximum-scale=1, minimum-scale=1, width=device-width">
@@ -69,40 +69,22 @@
                     <input type="radio" name="kernel-map" id="kernelMapRandom" value="random" checked>
                     <label for="kernelMapRandom" class="text-l">&nbsp; Random &nbsp;</label>
                 </fieldset><br>
-                <fieldset data-role="UxCondition" data-type="horizontal">
-                    <legend class="text-l">Condition (researcher):</legend>
-                    <input type="radio" name="ux-condition" id="uxVolcanoEscape" value="volcano_escape" checked>
-                    <label for="uxVolcanoEscape" class="text-l">&nbsp; Volcano escape &nbsp;</label>
-                    <input type="radio" name="ux-condition" id="uxRockCollection" value="rock_collection">
-                    <label for="uxRockCollection" class="text-l">&nbsp; Bigger reward &nbsp;</label>
-                </fieldset><br>
             </form>
         
             <button class='btn-primary text-xl' type="button" name="button" id="buttonAssignScenario">Start</button>
         </div>
 
-        <div id="page2" style="display:none; text-align:center;">
-            <div id="instructions" style="display:block">
-                <h3 class="text-xl">Instructions:</h3>
-                <br>
-                <p class="text-l"> In this game, you will play one practice round and 6 scored rounds. Each board consists of 64
-                    squares. When you click on a square, you will see a point value for that square.
-                    <br /> <br /> Your task is to collect as many points as possible. <br /> <br /> At the beginning of
-                    each game board, all squares start covered. You may then click 15 times to collect as many points
-                    as possible. With each click, you have two options: Either you click on a new square to see how many points it gives. Or you click again on a
-                    <br><br>square that you have already revealed to earn points from it again. If you do that, the points for that square can
-                    change slightly each time. The number of clicks you have left is shown beside the board. When you have used all your clicks, the next
-                    round begins with a new game board. <br /><br /> To help you a little, the squares are also
-                    color-coded. Darker colors correspond to higher point values. You will also get one important
-                    tip: <b>
-                On the game boards, high point values often appear next to other high point values, and low point values often appear next to other low point values! </b>                    
-                <b>The point value therefore depends on where the square is located on the board!</b> <br /><br />
-                    Do you understand the rules of the game?
-                    Great — then you can start with the first game board! Please remember: you want to collect
-                    as many points as possible! </p>
-            </div>
-            <div>
-                <button class='btn-primary text-xl' type="button" name="button" id="buttonGoToPageThree">I understand</button>
+        <div id="pageConditionVideo" style="display:none; text-align:center;">
+            <div class="condition-video-shell">
+                <video id="conditionIntroVideo" class="condition-intro-video" playsinline webkit-playsinline preload="auto" disablepictureinpicture controlslist="nodownload noplaybackrate nofullscreen"></video>
+                <div id="conditionVideoStartOverlay" class="condition-video-overlay" style="display:none;">
+                    <p class="text-l">Tap below to watch the instructions. You must watch the full video before continuing.</p>
+                    <button class="btn-primary text-xl" type="button" id="conditionVideoStartBtn">Play video</button>
+                </div>
+                <div id="conditionVideoErrorOverlay" class="condition-video-overlay" style="display:none;">
+                    <p class="text-l" id="conditionVideoErrorMessage">The instruction video could not be loaded.</p>
+                    <button class="btn-primary text-xl" type="button" id="conditionVideoRetryBtn">Try again</button>
+                </div>
             </div>
         </div>
 
@@ -169,7 +151,7 @@
             <br><br><br><br><br><br><br><br><br><br><br><br>
 
             <h1 class="text-xxl">Great! You can now begin the practice round.</h1>
-            <p class="text-l">This first board is just for practice.</p>
+            <p class="text-l">This first map is just for practice.</p>
             <br><br>
 
             <button class='btn-primary text-xl' type="button" name="button" id="buttonGoToPageFive">Start practice round</button>
@@ -382,6 +364,26 @@
             </div>
         </div>
 
+        <div id="pageLikingQuestions" class="page-liking-questions" style="display:none;">
+            <div class="liking-questions-stage">
+                <img id="likingQuestionsImage" class="liking-questions-image" src="" alt="" draggable="false">
+                <div id="likertClickOverlay" class="likert-click-overlay" style="display:none;" aria-hidden="true">
+                    <button type="button" class="likert-face-hit" data-likert-value="5" data-likert-label="really_like" aria-label="Really like"></button>
+                    <button type="button" class="likert-face-hit" data-likert-value="4" data-likert-label="like" aria-label="Like"></button>
+                    <button type="button" class="likert-face-hit" data-likert-value="3" data-likert-label="okay" aria-label="Okay"></button>
+                    <button type="button" class="likert-face-hit" data-likert-value="2" data-likert-label="dont_like" aria-label="Don't like"></button>
+                    <button type="button" class="likert-face-hit" data-likert-value="1" data-likert-label="really_dont_like" aria-label="Really don't like"></button>
+                </div>
+            </div>
+            <div id="likertAnswerChooser" class="likert-answer-chooser" style="display:none;" aria-hidden="true">
+                <div class="likert-answer-chooser__panel">
+                    <h2 id="likertAnswerChooserTitle" class="text-xl"></h2>
+                    <button type="button" id="likertAnswerYesBtn" class="btn-primary text-xl likert-answer-chooser__btn">Yes</button>
+                    <button type="button" id="likertAnswerChangeBtn" class="btn-primary text-xl likert-answer-chooser__btn">Change</button>
+                </div>
+            </div>
+        </div>
+
         <div id="page6" style="display:none; text-align: center;">
             <div id="thanksforcompleting">
                 <h1>
@@ -397,13 +399,6 @@
 
             <h2 class="text-xxl">Tester notes</h2>
             <br>
-
-            <h3 class="text-xl">Condition</h3>
-            <input type="radio" id="uxVolcanoEscapeEnd" name="ux-condition-end" value="volcano_escape">
-            <span class="text-l" style="padding-right: 50px">&nbsp;&nbsp; Volcano escape</span>
-            <input type="radio" id="uxRockCollectionEnd" name="ux-condition-end" value="rock_collection">
-            <span class="text-l">&nbsp;&nbsp; Bigger reward</span>
-            <br><br>
 
             <h3 class="text-xl">Included?</h3>
             <input type="radio" id="option-a-included" name="option-a" value="0"> <span class="text-l" style="padding-right: 50px">&nbsp;&nbsp; Included</span>
@@ -437,6 +432,7 @@
     <script type="text/javascript" src="kernelRough.json"></script>
     <script type="text/javascript" src="kernelSmooth.json"></script>
     <script type="text/javascript" src="kernelRandom.json"></script>
+    <script type="text/javascript" src="boardWeights.json"></script>
     <script type="text/javascript" src="js/isrc-utils.js"></script>
     <script type="text/javascript" src="js/index.js"></script>
     <script type="text/javascript" src="js/gridSearch.js"></script>
