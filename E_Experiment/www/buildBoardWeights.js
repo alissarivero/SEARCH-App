@@ -9,9 +9,7 @@ var path = require("path");
 var KernelPrng = require("./js/kernelPrng.js");
 
 var BOARD_WEIGHTS_SEED = 27708;
-var BOARD_WEIGHT_COUNT = 7;
-var BOARD_WEIGHT_MIN = 0.6;
-var BOARD_WEIGHT_MAX = 0.85;
+var BOARD_WEIGHT_VALUES = [0.75, 0.775, 0.8, 0.825, 0.85, 0.875, 0.9];
 
 var wwwDir = __dirname;
 var outPath = path.join(wwwDir, "boardWeights.json");
@@ -34,12 +32,7 @@ function formatBoardWeights(weights, varName) {
 }
 
 var seed = parseSeedArg();
-var boardWeights = KernelPrng.generateBoardWeights(
-  BOARD_WEIGHT_COUNT,
-  BOARD_WEIGHT_MIN,
-  BOARD_WEIGHT_MAX,
-  seed
-);
+var boardWeights = KernelPrng.shuffleInPlace(BOARD_WEIGHT_VALUES.slice(), KernelPrng.mulberry32(seed));
 var output = formatBoardWeights(boardWeights, "boardWeights");
 fs.writeFileSync(outPath, output, "utf8");
 

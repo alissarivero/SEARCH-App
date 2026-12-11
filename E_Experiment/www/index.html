@@ -76,7 +76,10 @@
 
         <div id="pageConditionVideo" style="display:none; text-align:center;">
             <div class="condition-video-shell">
-                <video id="conditionIntroVideo" class="condition-intro-video" playsinline webkit-playsinline preload="auto" disablepictureinpicture controlslist="nodownload noplaybackrate nofullscreen"></video>
+                <video id="conditionIntroVideo" class="condition-intro-video" playsinline webkit-playsinline preload="auto" disablepictureinpicture controlslist="nodownload noplaybackrate">
+                    <source id="conditionIntroVideoSource" type="video/mp4">
+                </video>
+                <button type="button" id="conditionVideoFullscreenBtn" class="condition-video-fullscreen-btn" style="display:none;">Full screen</button>
                 <div id="conditionVideoStartOverlay" class="condition-video-overlay" style="display:none;">
                     <p class="text-l">Tap below to watch the instructions. You must watch the full video before continuing.</p>
                     <button class="btn-primary text-xl" type="button" id="conditionVideoStartBtn">Play video</button>
@@ -109,7 +112,7 @@
 
             <div class="radio comp-check-why">
                 <legend class="text-xl">Why?</legend>
-                <textarea id="rockQ1Why" class="comp-check-why-input" rows="3" maxlength="500" autocomplete="off" placeholder="Type your answer here"></textarea>
+                <textarea id="rockQ1Why" class="comp-check-why-input" rows="1" maxlength="500" autocomplete="off" inputmode="text" placeholder="Type your answer here"></textarea>
             </div>
 
             <div class="radio">
@@ -140,7 +143,6 @@
                 </label>
             </div><br>
 
-            <p class="text-l">You can check your answers up to two times for each question.</p>
             <div>
                 <button class='btn-primary text-xl' type="button" name="button" id="buttonInstructionsCheck">Check answers</button>
             </div>
@@ -366,20 +368,33 @@
 
         <div id="pageLikingQuestions" class="page-liking-questions" style="display:none;">
             <div class="liking-questions-stage">
-                <img id="likingQuestionsImage" class="liking-questions-image" src="" alt="" draggable="false">
-                <div id="likertClickOverlay" class="likert-click-overlay" style="display:none;" aria-hidden="true">
-                    <button type="button" class="likert-face-hit" data-likert-value="5" data-likert-label="really_like" aria-label="Really like"></button>
-                    <button type="button" class="likert-face-hit" data-likert-value="4" data-likert-label="like" aria-label="Like"></button>
-                    <button type="button" class="likert-face-hit" data-likert-value="3" data-likert-label="okay" aria-label="Okay"></button>
-                    <button type="button" class="likert-face-hit" data-likert-value="2" data-likert-label="dont_like" aria-label="Don't like"></button>
-                    <button type="button" class="likert-face-hit" data-likert-value="1" data-likert-label="really_dont_like" aria-label="Really don't like"></button>
+                <div id="likingQuestionsImageFrame" class="liking-questions-image-frame">
+                    <img id="likingQuestionsImage" class="liking-questions-image" src="" alt="" draggable="false">
+                    <div id="likertClickOverlay" class="likert-click-overlay" style="display:none;" aria-hidden="true">
+                        <button type="button" class="likert-face-hit" data-likert-value="5" data-likert-label="really_like" aria-label="Really like"></button>
+                        <button type="button" class="likert-face-hit" data-likert-value="4" data-likert-label="like" aria-label="Like"></button>
+                        <button type="button" class="likert-face-hit" data-likert-value="3" data-likert-label="okay" aria-label="Okay"></button>
+                        <button type="button" class="likert-face-hit" data-likert-value="2" data-likert-label="dont_like" aria-label="Don't like"></button>
+                        <button type="button" class="likert-face-hit" data-likert-value="1" data-likert-label="really_dont_like" aria-label="Really don't like"></button>
+                    </div>
+                </div>
+            </div>
+            <div id="likingQuestionsNav" class="liking-questions-nav">
+                <div class="liking-questions-nav-slot">
+                    <button type="button" id="likingQuestionsNextBtn" class="liking-questions-nav-btn">Next</button>
+                </div>
+                <div class="liking-questions-nav-slot">
+                    <button type="button" id="likingQuestionsBackBtn" class="liking-questions-nav-btn">Back</button>
                 </div>
             </div>
             <div id="likertAnswerChooser" class="likert-answer-chooser" style="display:none;" aria-hidden="true">
+                <div class="likert-answer-chooser__backdrop"></div>
                 <div class="likert-answer-chooser__panel">
-                    <h2 id="likertAnswerChooserTitle" class="text-xl"></h2>
-                    <button type="button" id="likertAnswerYesBtn" class="btn-primary text-xl likert-answer-chooser__btn">Yes</button>
-                    <button type="button" id="likertAnswerChangeBtn" class="btn-primary text-xl likert-answer-chooser__btn">Change</button>
+                    <h2 id="likertAnswerChooserTitle" class="likert-answer-chooser__title text-xl"></h2>
+                    <div class="likert-answer-chooser__actions">
+                        <button type="button" id="likertAnswerYesBtn" class="liking-questions-nav-btn likert-answer-chooser__btn">Yes</button>
+                        <button type="button" id="likertAnswerChangeBtn" class="liking-questions-nav-btn likert-answer-chooser__btn">Change</button>
+                    </div>
                 </div>
             </div>
         </div>

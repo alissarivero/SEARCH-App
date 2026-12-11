@@ -23,6 +23,11 @@
         <allow-intent href="itms-apps:*" />
         <preference name="scheme" value="app" />
         <preference name="hostname" value="localhost" />
+        <icon src="res/icon/ios/icon-1024.png" width="1024" height="1024" />
+        <icon src="res/icon/ios/icon-72-2x.png" width="144" height="144" />
+        <icon src="res/icon/ios/icon-72.png" width="72" height="72" />
+        <icon src="res/icon/ios/icon-57-2x.png" width="114" height="114" />
+        <icon src="res/icon/ios/icon-57.png" width="57" height="57" />
         <edit-config file="*-Info.plist" mode="merge" target="UIFileSharingEnabled">
             <true />
         </edit-config>
@@ -40,7 +45,7 @@
     <plugin name="cordova-plugin-fullscreen" spec="^1.2.0" />
     <plugin name="cordova-plugin-screen-pinning" spec="https://github.com/raimaj/cordova-plugin-screen-pinning" />
     <plugin name="cordova-plugin-whitelist" spec="^1.3.2" />
-    <plugin name="cordova-sqlite-storage" spec="^2.0.4" />
+    <plugin name="cordova-sqlite-storage" spec="7.0.0" />
     <engine name="android" spec="^6.2.3" />
-    <engine name="ios" spec="^8.0.0" />
+    <engine name="ios" spec="8.2.0" />
 </widget>

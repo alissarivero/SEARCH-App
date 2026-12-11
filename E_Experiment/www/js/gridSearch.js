@@ -74,12 +74,9 @@ var customRockSvg = null;
 // VISUAL SETTINGS (NEW)
 // ==============================
 var ROCK_GRAY = "#7a7a7a";
-/** Max inner `<g>` scale; value-mapped `s` is clamped to this (1.0 = full cell). */
-var ROCK_MAX_SCALE = 1.0;
 /** Kernel density (0–1) maps to reward points 0–REWARD_VALUE_MAX; rock size uses this range. */
 var REWARD_VALUE_MAX = 50;
-var BOARD_WEIGHT_MIN = 0.6;
-var BOARD_WEIGHT_MAX = 0.85;
+var BOARD_WEIGHT_VALUES = [0.75, 0.775, 0.8, 0.825, 0.85, 0.875, 0.9];
 var BOARD_WEIGHTS_SEED = 27708;
 
 // -----------------------------
@@ -108,13 +105,13 @@ function radiusForValue(value) {
 
 function rockScaleForValue(value) {
   var maxRadius = 45;
-  return clamp(radiusForValue(value) / maxRadius, 0.001, ROCK_MAX_SCALE);
+  return clamp(radiusForValue(value) / maxRadius, 0.001, 1.0);
 }
 
 /**
  * Gap (px) between stacked collection rows. Advance = getCollectionSlotHeightPx(w) + this.
  */
-var COLLECTION_STACK_GAP_PX = 1;
+var COLLECTION_STACK_GAP_PX = 5;
 
 /**
  * Tight Y crop in the default SVG (0..100 user space, path y ~7..73). `ROCK_COLLECTION_HOST_H_FRAC`
@@ -172,6 +169,48 @@ function getCollectionRockLayoutMetrics(value, w) {
     inkHeight: Math.max(1, inkHeight),
   };
   collectionRockMetricsCache[key] = out;
+  return out;
+}
+
+var gridRockInkHeightCache = {};
+
+/** Visible rock ink height (px), excluding transparent SVG padding — matches on-grid display. */
+function getGridRockInkHeightPx(rewardValue) {
+  var w = getGridCellEdgePx();
+  var key = String(Math.round(rewardValue)) + "|" + String(Math.round(w));
+  if (gridRockInkHeightCache[key] != null) return gridRockInkHeightCache[key];
+  if (typeof document === "undefined" || !document.body) {
+    var scale = rockScaleForValue(rewardValue);
+    var inkFrac = (ROCK_PATH_BBOX_Y_MAX - ROCK_PATH_BBOX_Y_MIN) / 100;
+    return Math.round(w * scale * inkFrac);
+  }
+
+  var probe = document.createElement("div");
+  probe.style.position = "fixed";
+  probe.style.left = "-10000px";
+  probe.style.top = "-10000px";
+  probe.style.width = w + "px";
+  probe.style.height = w + "px";
+  probe.style.visibility = "hidden";
+  probe.style.pointerEvents = "none";
+  probe.style.boxSizing = "border-box";
+  probe.appendChild(buildRockGridCellSurfaceElement(rewardValue, false));
+  document.body.appendChild(probe);
+
+  var hostRect = probe.getBoundingClientRect();
+  var pathNode = probe.querySelector("path");
+  var svgNode = probe.querySelector(".cell-svg");
+  var inkRect = pathNode
+    ? pathNode.getBoundingClientRect()
+    : svgNode
+      ? svgNode.getBoundingClientRect()
+      : hostRect;
+  var inkHeight = Math.max(0, inkRect.height);
+
+  document.body.removeChild(probe);
+
+  var out = Math.round(inkHeight * 100) / 100;
+  gridRockInkHeightCache[key] = out;
   return out;
 }
 
@@ -898,7 +937,6 @@ function assignUxModeByAlternation() {
   return uxMode;
 }
 
-var UX_CONDITION_COUNTER_KEY = "gridsearch-ux-condition-counter";
 var CONDITION_VIDEO_PATHS = {
   volcano_escape: "images/Volcano-Escape.mp4",
   bigger_reward: "images/Bigger-Reward.mp4",
@@ -906,22 +944,83 @@ var CONDITION_VIDEO_PATHS = {
 var conditionIntroVideoCompleted = false;
 var conditionVideoGateActive = false;
 var conditionVideoMaxWatchedTime = 0;
+var conditionIntroVideoBlobUrl = null;
+var conditionIntroVideoHasStartedPlaying = false;
+var conditionIntroVideoRelativePath = null;
+var conditionIntroVideoUsingBlob = false;
+var conditionIntroVideoSettleReady = null;
+var CONDITION_VIDEO_LOAD_TIMEOUT_MS = 30000;
 
+/** Same-origin relative paths for bundled www assets (WKWebView app://localhost). */
 function resolveBundledAssetUrl(relativePath) {
-  if (
-    typeof window !== "undefined" &&
-    window.cordova &&
-    window.cordova.file &&
-    window.cordova.file.applicationDirectory
-  ) {
-    return window.cordova.file.applicationDirectory + "www/" + relativePath;
-  }
   return relativePath;
 }
 
+function revokeConditionIntroVideoBlobUrl() {
+  if (conditionIntroVideoBlobUrl) {
+    try {
+      URL.revokeObjectURL(conditionIntroVideoBlobUrl);
+    } catch (e) {}
+    conditionIntroVideoBlobUrl = null;
+  }
+  conditionIntroVideoUsingBlob = false;
+}
+
+function logConditionVideoError(video, context) {
+  var parts = [context || "condition video error"];
+  if (video && video.error) {
+    parts.push("code=" + video.error.code);
+    if (video.error.message) parts.push(video.error.message);
+  }
+  console.error(parts.join(" "));
+}
+
+function clearConditionIntroVideoElement(video) {
+  if (!video) return;
+  video.pause();
+  var source = document.getElementById("conditionIntroVideoSource");
+  if (source) source.removeAttribute("src");
+  video.removeAttribute("src");
+  video.load();
+}
+
+function setConditionIntroVideoSource(video, src) {
+  if (!video || !src) return;
+  var source = document.getElementById("conditionIntroVideoSource");
+  video.removeAttribute("src");
+  if (source) {
+    source.src = src;
+  } else {
+    video.src = src;
+  }
+  video.load();
+}
+
+function fetchConditionVideoBlobUrl(relativePath, onDone) {
+  if (typeof fetch !== "function") {
+    onDone(null);
+    return;
+  }
+  fetch(relativePath)
+    .then(function (res) {
+      if (!res.ok) throw new Error("fetch failed: " + res.status);
+      return res.blob();
+    })
+    .then(function (blob) {
+      onDone(URL.createObjectURL(blob));
+    })
+    .catch(function (err) {
+      console.error("condition video blob fetch failed:", relativePath, err);
+      onDone(null);
+    });
+}
+
+function getConditionIntroVideoRelativePath() {
+  return CONDITION_VIDEO_PATHS[uxMode] || CONDITION_VIDEO_PATHS.volcano_escape;
+}
+
 function getConditionIntroVideoSrc() {
-  var rel = CONDITION_VIDEO_PATHS[uxMode] || CONDITION_VIDEO_PATHS.volcano_escape;
-  return resolveBundledAssetUrl(rel);
+  return resolveBundledAssetUrl(getConditionIntroVideoRelativePath());
 }
 
 function hideConditionVideoOverlays() {
@@ -929,6 +1028,66 @@ function hideConditionVideoOverlays() {
   var err = document.getElementById("conditionVideoErrorOverlay");
   if (start) start.style.display = "none";
   if (err) err.style.display = "none";
+  hideConditionVideoFullscreenBtn();
+}
+
+function isConditionVideoFullscreen() {
+  var video = document.getElementById("conditionIntroVideo");
+  if (!video) return false;
+  if (document.fullscreenElement === video) return true;
+  if (video.webkitDisplayingFullscreen) return true;
+  return false;
+}
+
+function hideConditionVideoFullscreenBtn() {
+  var btn = document.getElementById("conditionVideoFullscreenBtn");
+  if (btn) btn.style.display = "none";
+}
+
+function showConditionVideoFullscreenBtn() {
+  if (!conditionVideoGateActive || !conditionIntroVideoHasStartedPlaying) return;
+  if (isConditionVideoFullscreen()) return;
+  var start = document.getElementById("conditionVideoStartOverlay");
+  var err = document.getElementById("conditionVideoErrorOverlay");
+  if (start && start.style.display === "flex") return;
+  if (err && err.style.display === "flex") return;
+  var btn = document.getElementById("conditionVideoFullscreenBtn");
+  if (btn) btn.style.display = "block";
+}
+
+function enterConditionIntroVideoFullscreen() {
+  var video = document.getElementById("conditionIntroVideo");
+  if (!video || !conditionVideoGateActive) return;
+  hideConditionVideoFullscreenBtn();
+  if (typeof video.webkitEnterFullscreen === "function") {
+    try {
+      video.webkitEnterFullscreen();
+    } catch (e) {
+      console.warn("webkitEnterFullscreen failed:", e);
+      showConditionVideoFullscreenBtn();
+    }
+    return;
+  }
+  var req = video.requestFullscreen || video.webkitRequestFullscreen;
+  if (req) {
+    req.call(video).catch(function () {
+      showConditionVideoFullscreenBtn();
+    });
+  }
+}
+
+function setConditionVideoInlineWide(enabled) {
+  document.body.classList.toggle("condition-video-inline-wide", !!enabled);
+}
+
+function updateConditionVideoFullscreenUi() {
+  var inlineWide =
+    conditionVideoGateActive &&
+    conditionIntroVideoHasStartedPlaying &&
+    !isConditionVideoFullscreen();
+  setConditionVideoInlineWide(inlineWide);
+  if (isConditionVideoFullscreen()) hideConditionVideoFullscreenBtn();
+  else showConditionVideoFullscreenBtn();
 }
 
 function showConditionVideoStartOverlay() {
@@ -949,6 +1108,77 @@ function showConditionVideoErrorOverlay(message) {
 
 function resetConditionVideoWatchState() {
   conditionVideoMaxWatchedTime = 0;
+  conditionIntroVideoHasStartedPlaying = false;
+}
+
+function stopConditionIntroVideo() {
+  conditionVideoGateActive = false;
+  conditionIntroVideoSettleReady = null;
+  var page = document.getElementById("pageConditionVideo");
+  var video = document.getElementById("conditionIntroVideo");
+  hideConditionVideoOverlays();
+  revokeConditionIntroVideoBlobUrl();
+  if (video) clearConditionIntroVideoElement(video);
+  conditionIntroVideoRelativePath = null;
+  setConditionVideoInlineWide(false);
+  if (page) page.style.display = "none";
+}
+
+function onConditionIntroVideoEnded() {
+  var video = document.getElementById("conditionIntroVideo");
+  if (!conditionVideoGateActive) return;
+  if (!hasConditionIntroVideoFinishedNaturally(video)) {
+    if (video) video.play().catch(function () {});
+    return;
+  }
+  conditionVideoGateActive = false;
+  conditionIntroVideoCompleted = true;
+  stopConditionIntroVideo();
+  showCompCheckPage(true);
+}
+
+function showConditionVideoLoadFailure() {
+  showConditionVideoErrorOverlay(
+    "The instruction video could not be loaded from this device. Check that the app was installed with its video files, then tap Try again."
+  );
+}
+
+function retryConditionIntroVideoWithBlob(video, relativePath) {
+  if (!conditionVideoGateActive || conditionIntroVideoUsingBlob) {
+    showConditionVideoLoadFailure();
+    return;
+  }
+  fetchConditionVideoBlobUrl(relativePath, function (blobUrl) {
+    if (!conditionVideoGateActive) return;
+    if (!blobUrl) {
+      showConditionVideoLoadFailure();
+      return;
+    }
+    revokeConditionIntroVideoBlobUrl();
+    conditionIntroVideoBlobUrl = blobUrl;
+    conditionIntroVideoUsingBlob = true;
+    conditionIntroVideoHasStartedPlaying = false;
+    setConditionIntroVideoSource(video, blobUrl);
+    video.currentTime = 0;
+    if (typeof conditionIntroVideoSettleReady === "function") {
+      video.removeEventListener("loadeddata", conditionIntroVideoSettleReady);
+      video.removeEventListener("canplay", conditionIntroVideoSettleReady);
+      video.addEventListener("loadeddata", conditionIntroVideoSettleReady);
+      video.addEventListener("canplay", conditionIntroVideoSettleReady);
+    }
+  });
+}
+
+function onConditionIntroVideoError(evt) {
+  if (!conditionVideoGateActive) return;
+  var video = evt && evt.currentTarget ? evt.currentTarget : document.getElementById("conditionIntroVideo");
+  logConditionVideoError(video, "conditionIntroVideo error event");
+  if (video) video.pause();
+  if (!conditionIntroVideoUsingBlob && conditionIntroVideoRelativePath) {
+    retryConditionIntroVideoWithBlob(video, conditionIntroVideoRelativePath);
+    return;
+  }
+  showConditionVideoLoadFailure();
 }
 
 function onConditionIntroVideoTimeUpdate() {
@@ -969,46 +1199,10 @@ function hasConditionIntroVideoFinishedNaturally(video) {
   return video.currentTime >= video.duration - 0.75;
 }
 
-function stopConditionIntroVideo() {
-  conditionVideoGateActive = false;
-  var page = document.getElementById("pageConditionVideo");
-  var video = document.getElementById("conditionIntroVideo");
-  hideConditionVideoOverlays();
-  if (video) {
-    video.pause();
-    video.removeAttribute("src");
-    video.load();
-  }
-  if (page) page.style.display = "none";
-}
-
-function onConditionIntroVideoEnded() {
-  var video = document.getElementById("conditionIntroVideo");
-  if (!conditionVideoGateActive) return;
-  if (!hasConditionIntroVideoFinishedNaturally(video)) {
-    if (video) video.play().catch(function () {});
-    return;
-  }
-  conditionVideoGateActive = false;
-  conditionIntroVideoCompleted = true;
-  stopConditionIntroVideo();
-  showCompCheckPage(true);
-}
-
-function onConditionIntroVideoError() {
-  if (!conditionVideoGateActive) return;
-  var video = document.getElementById("conditionIntroVideo");
-  if (video) video.pause();
-  showConditionVideoErrorOverlay(
-    "The instruction video could not be loaded from this device. Check that the app was installed with its video files, then tap Try again."
-  );
-}
-
 function beginConditionIntroVideoPlayback() {
   var video = document.getElementById("conditionIntroVideo");
   if (!video || !conditionVideoGateActive) return;
   hideConditionVideoOverlays();
-  resetConditionVideoWatchState();
   var playPromise = video.play();
   if (playPromise && typeof playPromise.catch === "function") {
     playPromise.catch(function () {
@@ -1027,12 +1221,17 @@ function loadAndPlayConditionIntroVideo() {
 
   conditionIntroVideoCompleted = false;
   conditionVideoGateActive = true;
+  conditionIntroVideoUsingBlob = false;
   hideAllExperimentPages();
   hideConditionVideoOverlays();
   page.style.display = "block";
   resetConditionVideoWatchState();
+  revokeConditionIntroVideoBlobUrl();
+  clearConditionIntroVideoElement(video);
 
-  var src = getConditionIntroVideoSrc();
+  var relativePath = getConditionIntroVideoRelativePath();
+  conditionIntroVideoRelativePath = relativePath;
+  var src = resolveBundledAssetUrl(relativePath);
   var loadSettled = false;
   var loadTimeoutId = null;
 
@@ -1045,7 +1244,22 @@ function loadAndPlayConditionIntroVideo() {
     }
     video.removeEventListener("loadeddata", settleReady);
     video.removeEventListener("canplay", settleReady);
+    conditionIntroVideoSettleReady = null;
     beginConditionIntroVideoPlayback();
+  };
+  conditionIntroVideoSettleReady = settleReady;
+
+  var onLoadTimeout = function () {
+    if (loadSettled || !conditionVideoGateActive) return;
+    logConditionVideoError(video, "condition video load timeout");
+    if (!conditionIntroVideoUsingBlob) {
+      retryConditionIntroVideoWithBlob(video, relativePath);
+      loadTimeoutId = setTimeout(function () {
+        if (!loadSettled && conditionVideoGateActive) showConditionVideoLoadFailure();
+      }, CONDITION_VIDEO_LOAD_TIMEOUT_MS);
+      return;
+    }
+    showConditionVideoLoadFailure();
   };
 
   video.removeEventListener("loadeddata", settleReady);
@@ -1053,15 +1267,10 @@ function loadAndPlayConditionIntroVideo() {
   video.addEventListener("loadeddata", settleReady);
   video.addEventListener("canplay", settleReady);
 
-  loadTimeoutId = setTimeout(function () {
-    if (!loadSettled && conditionVideoGateActive) {
-      onConditionIntroVideoError();
-    }
-  }, 20000);
+  loadTimeoutId = setTimeout(onLoadTimeout, CONDITION_VIDEO_LOAD_TIMEOUT_MS);
 
-  video.src = src;
+  setConditionIntroVideoSource(video, src);
   video.currentTime = 0;
-  video.load();
 }
 
 function playConditionIntroVideo() {
@@ -1069,6 +1278,7 @@ function playConditionIntroVideo() {
 }
 
 function preloadConditionIntroVideos() {
+  if (typeof window !== "undefined" && window.cordova) return;
   var paths = [CONDITION_VIDEO_PATHS.volcano_escape, CONDITION_VIDEO_PATHS.bigger_reward];
   for (var i = 0; i < paths.length; i++) {
     var link = document.createElement("link");
@@ -1076,6 +1286,33 @@ function preloadConditionIntroVideos() {
     link.as = "video";
     link.href = resolveBundledAssetUrl(paths[i]);
     document.head.appendChild(link);
+  }
+}
+
+function verifyConditionIntroVideosAtBoot() {
+  var paths = [CONDITION_VIDEO_PATHS.volcano_escape, CONDITION_VIDEO_PATHS.bigger_reward];
+  if (typeof fetch !== "function") return;
+  var pending = paths.length;
+  var failed = [];
+  for (var i = 0; i < paths.length; i++) {
+    (function (path) {
+      fetch(path, { method: "GET" })
+        .then(function (res) {
+          if (!res.ok) failed.push(path);
+        })
+        .catch(function () {
+          failed.push(path);
+        })
+        .then(function () {
+          pending -= 1;
+          if (pending === 0 && failed.length > 0) {
+            setAssetStatus(
+              "Instruction videos missing from app bundle (" + failed.join(", ") + "). Reinstall from a fresh build.",
+              true
+            );
+          }
+        });
+    })(paths[i]);
   }
 }
 
@@ -1087,8 +1324,36 @@ function bindConditionIntroVideoHandlers() {
   video.addEventListener("error", onConditionIntroVideoError);
   video.addEventListener("timeupdate", onConditionIntroVideoTimeUpdate);
   video.addEventListener("seeking", onConditionIntroVideoTimeUpdate);
+  video.addEventListener("playing", function () {
+    conditionIntroVideoHasStartedPlaying = true;
+    updateConditionVideoFullscreenUi();
+  });
+  video.addEventListener("webkitbeginfullscreen", hideConditionVideoFullscreenBtn);
+  video.addEventListener("webkitendfullscreen", function () {
+    if (!conditionVideoGateActive) return;
+    updateConditionVideoFullscreenUi();
+    if (!video.ended && video.paused) {
+      var resume = video.play();
+      if (resume && typeof resume.catch === "function") {
+        resume.catch(function () {
+          showConditionVideoStartOverlay();
+        });
+      }
+    }
+  });
+  document.addEventListener("fullscreenchange", updateConditionVideoFullscreenUi);
+  video.addEventListener(clickEventType, function () {
+    if (!conditionVideoGateActive || !conditionIntroVideoHasStartedPlaying) return;
+    if (isConditionVideoFullscreen()) return;
+    var start = document.getElementById("conditionVideoStartOverlay");
+    var err = document.getElementById("conditionVideoErrorOverlay");
+    if (start && start.style.display === "flex") return;
+    if (err && err.style.display === "flex") return;
+    enterConditionIntroVideoFullscreen();
+  });
   video.addEventListener("pause", function () {
     if (!conditionVideoGateActive || video.ended) return;
+    if (!conditionIntroVideoHasStartedPlaying) return;
     if (hasConditionIntroVideoFinishedNaturally(video)) return;
     var resume = video.play();
     if (resume && typeof resume.catch === "function") {
@@ -1108,6 +1373,13 @@ function bindConditionIntroVideoHandlers() {
   if (retryBtn) {
     retryBtn.addEventListener(clickEventType, function () {
       loadAndPlayConditionIntroVideo();
+    });
+  }
+  var fullscreenBtn = document.getElementById("conditionVideoFullscreenBtn");
+  if (fullscreenBtn) {
+    fullscreenBtn.addEventListener(clickEventType, function (evt) {
+      if (evt && evt.stopPropagation) evt.stopPropagation();
+      enterConditionIntroVideoFullscreen();
     });
   }
 }
@@ -1180,13 +1452,10 @@ function resolveBoardWeights() {
     return boardWeights.slice();
   }
   console.warn("boardWeights not loaded; using seeded fallback.");
-  if (typeof KernelPrng !== "undefined" && KernelPrng.generateBoardWeights) {
-    return KernelPrng.generateBoardWeights(totalTrialsNumber, BOARD_WEIGHT_MIN, BOARD_WEIGHT_MAX, BOARD_WEIGHTS_SEED);
+  if (typeof KernelPrng !== "undefined" && KernelPrng.shuffleInPlace && KernelPrng.mulberry32) {
+    return KernelPrng.shuffleInPlace(BOARD_WEIGHT_VALUES.slice(), KernelPrng.mulberry32(BOARD_WEIGHTS_SEED));
   }
-  return [
-    0.6485135527560487, 0.6409397617331706, 0.7776145372423343, 0.629817130882293, 0.7638831649906933,
-    0.6837270102347247, 0.6548150721588172,
-  ];
+  return [0.8, 0.85, 0.9, 0.875, 0.825, 0.75, 0.775];
 }
 
 function getBoardWeightForTrial(trialCounter) {
@@ -1220,7 +1489,32 @@ function resetRockQuizState() {
     if (el) el.checked = false;
   }
   var whyEl = document.getElementById("rockQ1Why");
-  if (whyEl) whyEl.value = "";
+  if (whyEl) {
+    whyEl.value = "";
+    resizeCompCheckWhyTextarea(whyEl);
+  }
+}
+
+function resizeCompCheckWhyTextarea(el) {
+  var ta = el || document.getElementById("rockQ1Why");
+  if (!ta) return;
+  ta.style.height = "auto";
+  ta.style.height = Math.max(ta.scrollHeight, ta.offsetHeight) + "px";
+}
+
+function bindCompCheckWhyInput() {
+  var whyEl = document.getElementById("rockQ1Why");
+  if (!whyEl || whyEl.dataset.isrcBound === "1") return;
+  whyEl.dataset.isrcBound = "1";
+  whyEl.addEventListener("input", function () {
+    resizeCompCheckWhyTextarea(whyEl);
+  });
+  whyEl.addEventListener("keydown", function (evt) {
+    if (evt.key === " " || evt.keyCode === 32) {
+      evt.stopPropagation();
+    }
+  });
+  resizeCompCheckWhyTextarea(whyEl);
 }
 
 function getCheckedRockQuizId(name) {
@@ -1273,7 +1567,7 @@ function checkRockQuizAnswers() {
     return;
   }
 
-  rockQuizResponses.q1_why = whyEl.value.trim();
+  rockQuizResponses.q1_why = whyEl.value.replace(/^\s+|\s+$/g, "");
 
   applyUxModeFromForm();
   clicks = 0;
@@ -1304,6 +1598,7 @@ var tscollect = [],
   yKernelCollect = [],
   zcollect = [],
   zcollectScaled = [],
+  rockHeightPxCollect = [],
   initcollect = [],
   bonusCollect = { bonusCells: [], finalChosenCell: null };
 /** Gift box mini-game after all grid rounds (click timestamps ms from game start). */
@@ -1315,22 +1610,23 @@ var giftboxConfettiAnimId = null;
 var giftboxConfettiParticles = null;
 var GIFTBOX_INTRO_MS = 6000;
 var GIFTBOX_CELEBRATE_MS = 5000;
-var FOLLOW_UP_GAME_COUNTER_KEY = "gridsearch-follow-up-game-counter";
+var GIFTBOX_MAX_CLICKS = 300;
+var FOLLOW_UP_ORDER_COUNTER_KEY_PREFIX = "gridsearch-follow-up-order-counter-";
 var followUpGameAssignment = null;
-var LIKING_INTRO_MS = 20000;
-var LIKING_QUESTION_MS = 5000;
+var followUpSequence = [];
+var followUpSequenceIndex = 0;
 var likingQuestionsCollect = { responses: [] };
 var likingQuestionsStepIndex = 0;
 var likingQuestionsStepTimeoutId = null;
 var likingQuestionsStartEpochMs = null;
 var likingPendingResponse = null;
 var LIKING_QUESTIONS_STEPS = [
-  { type: "image", src: "images/likert_scale.png", durationMs: LIKING_INTRO_MS, stepId: "likert_intro" },
-  { type: "image", src: "images/candy_liking.png", durationMs: LIKING_QUESTION_MS, stepId: "candy_liking" },
+  { type: "image", src: "images/likert_scale.png", stepId: "likert_intro" },
+  { type: "image", src: "images/candy_liking.png", stepId: "candy_liking" },
   { type: "likert", src: "images/likert_scale.png", stepId: "likert_candy" },
-  { type: "image", src: "images/candy_dirt_liking.png", durationMs: LIKING_QUESTION_MS, stepId: "candy_dirt_liking" },
+  { type: "image", src: "images/candy_dirt_liking.png", stepId: "candy_dirt_liking" },
   { type: "likert", src: "images/likert_scale.png", stepId: "likert_candy_dirt" },
-  { type: "image", src: "images/game_liking.png", durationMs: LIKING_QUESTION_MS, stepId: "game_liking" },
+  { type: "image", src: "images/game_liking.png", stepId: "game_liking" },
   { type: "likert", src: "images/likert_scale.png", stepId: "likert_game" },
 ];
 /** Epoch (ms) when trial 1 grid is shown; click timestamps are relative across the full session. */
@@ -1359,6 +1655,7 @@ for (var i = 0; i < totalTrialsNumber; i++) {
   yKernelCollect[i] = [];
   zcollect[i] = [];
   zcollectScaled[i] = [];
+  rockHeightPxCollect[i] = [];
   initcollect[i] = [];
 }
 
@@ -1527,7 +1824,9 @@ function bootGridSearchAfterCordova() {
 
   ensureCollectedBoxSlots();
   preloadConditionIntroVideos();
+  verifyConditionIntroVideosAtBoot();
   bindConditionIntroVideoHandlers();
+  bindCompCheckWhyInput();
   bindLikingQuestionsHandlers();
 
   window.addEventListener("resize", function () {
@@ -1812,16 +2111,23 @@ function onCellTappedHandler(evt) {
   return onCellTapped(cell);
 }
 
+function countCollectedRocksInBox(box) {
+  if (!box) return 0;
+  return box.querySelectorAll(".scatter-rock, .escape-path-rock").length;
+}
+
 function showRoundRockShowcaseThen(onDone) {
   var page = document.getElementById("page5");
   var srcBox = document.getElementById("collectedBox");
-  if (!page || !srcBox || !srcBox.children || srcBox.children.length === 0) {
+  if (!page || !srcBox || countCollectedRocksInBox(srcBox) === 0) {
     if (typeof onDone === "function") onDone();
     return;
   }
 
-  applyUxModeFromForm();
-  var isBiggerReward = srcBox.classList.contains("collected-box--bigger-reward");
+  // Do not call applyUxModeFromForm() here — it clears collectedBox via setupBiggerRewardBox/setupEscapePathBox.
+  var isBiggerReward =
+    srcBox.classList.contains("collected-box--bigger-reward") ||
+    (typeof uxMode !== "undefined" && uxMode === "bigger_reward");
 
   var overlay = document.createElement("div");
   overlay.className = "round-rock-showcase";
@@ -2049,6 +2355,7 @@ function onCellTapped(cell) {
   yKernelCollect[trialCounter][investigationIndex] = cell.kernelY;
   zcollect[trialCounter][investigationIndex] = cell.rewardValue;
   zcollectScaled[trialCounter][investigationIndex] = cell.baseRewardValue;
+  rockHeightPxCollect[trialCounter][investigationIndex] = getGridRockInkHeightPx(cell.rewardValue);
 
   // update score
   scorecurrent = cell.rewardValue;
@@ -2503,7 +2810,7 @@ function finishGiftboxCelebrateScreen() {
   var celebrate = document.getElementById("pageGiftboxCelebrate");
   if (celebrate) celebrate.style.display = "none";
   document.body.classList.remove("giftbox-game-active");
-  clickStart("pageGiftbox", "page6");
+  onFollowUpGameCompleted("giftbox");
 }
 
 function startGiftboxCelebrateScreen() {
@@ -2538,6 +2845,7 @@ function onGiftboxClicked() {
   var target = document.getElementById("giftboxClickTarget");
   if (!target || !target.classList.contains("giftbox-click-target--ready")) return;
   if (giftboxStartEpochMs == null) return;
+  if (giftboxCollect.timestamps.length >= GIFTBOX_MAX_CLICKS) return;
 
   var ts = Math.max(0, Date.now() - giftboxStartEpochMs);
   giftboxCollect.timestamps.push(ts);
@@ -2547,30 +2855,80 @@ function onGiftboxClicked() {
   window.setTimeout(function () {
     target.classList.remove("giftbox-jiggle");
   }, 400);
+
+  if (giftboxCollect.timestamps.length >= GIFTBOX_MAX_CLICKS) {
+    stopGiftboxGame();
+  }
 }
 
-function assignFollowUpGameByAlternation() {
+function assignFollowUpOrderByCondition() {
+  var condition = uxMode === "bigger_reward" ? "bigger_reward" : "volcano_escape";
+  var key = FOLLOW_UP_ORDER_COUNTER_KEY_PREFIX + condition;
   var n = 0;
   try {
-    n = parseInt(localStorage.getItem(FOLLOW_UP_GAME_COUNTER_KEY) || "0", 10);
+    n = parseInt(localStorage.getItem(key) || "0", 10);
     if (isNaN(n)) n = 0;
   } catch (e) {
     n = 0;
   }
-  followUpGameAssignment = n % 2 === 0 ? "giftbox" : "liking_questions";
+  followUpGameAssignment = n % 2 === 0 ? "giftbox_then_liking" : "liking_then_giftbox";
   try {
-    localStorage.setItem(FOLLOW_UP_GAME_COUNTER_KEY, String(n + 1));
+    localStorage.setItem(key, String(n + 1));
   } catch (e2) {}
+  followUpSequence =
+    followUpGameAssignment === "giftbox_then_liking"
+      ? ["giftbox", "liking_questions"]
+      : ["liking_questions", "giftbox"];
+  followUpSequenceIndex = 0;
   return followUpGameAssignment;
 }
 
-function startFollowUpGame() {
-  var game = assignFollowUpGameByAlternation();
-  if (game === "liking_questions") {
-    startLikingQuestionsGame();
-  } else {
-    startGiftboxGame();
+function startNextFollowUpInSequence() {
+  if (!followUpSequence || followUpSequenceIndex >= followUpSequence.length) {
+    finishAllFollowUpGames();
+    return;
   }
+  var game = followUpSequence[followUpSequenceIndex];
+  if (game === "giftbox") {
+    startGiftboxGame();
+  } else {
+    startLikingQuestionsGame();
+  }
+}
+
+function onFollowUpGameCompleted(completedGame) {
+  if (!followUpSequence || followUpSequence.length === 0) {
+    finishAllFollowUpGames();
+    return;
+  }
+  if (followUpSequence[followUpSequenceIndex] !== completedGame) {
+    console.warn("Follow-up sequence mismatch:", followUpSequenceIndex, completedGame, followUpSequence);
+  }
+  followUpSequenceIndex += 1;
+  if (followUpSequenceIndex >= followUpSequence.length) {
+    finishAllFollowUpGames();
+    return;
+  }
+  startNextFollowUpInSequence();
+}
+
+function finishAllFollowUpGames() {
+  stopGiftboxConfetti();
+  resetGiftboxClickTarget();
+  clearLikingQuestionsStepTimeout();
+  clearLikingPendingResponse();
+  setLikingQuestionsLikertOverlayVisible(false);
+  hideAllExperimentPages();
+  document.body.classList.remove("giftbox-game-active");
+  document.body.classList.remove("liking-questions-active");
+  var page6 = document.getElementById("page6");
+  if (page6) page6.style.display = "block";
+  window.scrollTo(0, 0);
+}
+
+function startFollowUpGame() {
+  assignFollowUpOrderByCondition();
+  startNextFollowUpInSequence();
 }
 
 function clearLikingQuestionsStepTimeout() {
@@ -2593,6 +2951,28 @@ function setLikingQuestionsLikertOverlayVisible(visible) {
   overlay.style.display = visible ? "block" : "none";
   overlay.setAttribute("aria-hidden", visible ? "false" : "true");
   if (!visible) resetLikertFaceSelection();
+}
+
+function setLikingQuestionsImageSrc(img, relativePath) {
+  if (!img || !relativePath) return;
+  var url = resolveBundledAssetUrl(relativePath);
+  img.onerror = function () {
+    console.error("Liking question image failed to load:", url);
+  };
+  var resolved = img.src;
+  try {
+    resolved = new URL(img.src, window.location.href).href;
+  } catch (e) {}
+  if (resolved === url || img.getAttribute("src") === url) {
+    img.removeAttribute("src");
+    void img.offsetWidth;
+  }
+  img.src = url;
+}
+
+function showLikingQuestionsPage() {
+  var page = document.getElementById("pageLikingQuestions");
+  if (page) page.style.display = "flex";
 }
 
 function getLikertChoiceDisplayLabel(label) {
@@ -2619,7 +2999,7 @@ function showLikertAnswerChooser(displayLabel) {
   var title = document.getElementById("likertAnswerChooserTitle");
   if (title) title.textContent = displayLabel || "";
   if (!chooser) return;
-  chooser.style.display = "flex";
+  chooser.style.display = "block";
   chooser.classList.add("is-visible");
   chooser.setAttribute("aria-hidden", "false");
 }
@@ -2627,6 +3007,88 @@ function showLikertAnswerChooser(displayLabel) {
 function clearLikingPendingResponse() {
   likingPendingResponse = null;
   hideLikertAnswerChooser();
+}
+
+function getLikingResponseForStep(stepId) {
+  var responses = likingQuestionsCollect.responses || [];
+  for (var i = 0; i < responses.length; i++) {
+    if (responses[i].stepId === stepId) return responses[i];
+  }
+  return null;
+}
+
+function hasLikingResponseForStep(stepId) {
+  return getLikingResponseForStep(stepId) != null;
+}
+
+function removeLikingResponseForStepId(stepId) {
+  var responses = likingQuestionsCollect.responses || [];
+  var kept = [];
+  for (var i = 0; i < responses.length; i++) {
+    if (responses[i].stepId !== stepId) kept.push(responses[i]);
+  }
+  likingQuestionsCollect.responses = kept;
+}
+
+function restoreLikertFaceSelectionForStep(stepId) {
+  resetLikertFaceSelection();
+  var saved = getLikingResponseForStep(stepId);
+  if (!saved) return;
+  var hits = document.querySelectorAll(".likert-face-hit");
+  for (var i = 0; i < hits.length; i++) {
+    if (parseInt(hits[i].getAttribute("data-likert-value"), 10) === saved.value) {
+      hits[i].classList.add("likert-face-hit--selected");
+      break;
+    }
+  }
+}
+
+function updateLikingQuestionsNavButtons() {
+  var backBtn = document.getElementById("likingQuestionsBackBtn");
+  var nextBtn = document.getElementById("likingQuestionsNextBtn");
+  var step = LIKING_QUESTIONS_STEPS[likingQuestionsStepIndex];
+
+  if (backBtn) {
+    backBtn.disabled = likingQuestionsStepIndex <= 0;
+  }
+  if (nextBtn) {
+    if (!step) {
+      nextBtn.disabled = false;
+    } else if (step.type === "image") {
+      nextBtn.disabled = false;
+    } else if (step.type === "likert") {
+      nextBtn.disabled = !hasLikingResponseForStep(step.stepId);
+    } else {
+      nextBtn.disabled = false;
+    }
+  }
+}
+
+function onLikingQuestionsBack() {
+  if (likingQuestionsStepIndex <= 0) return;
+  clearLikingPendingResponse();
+  clearLikingQuestionsStepTimeout();
+
+  var currentStep = LIKING_QUESTIONS_STEPS[likingQuestionsStepIndex];
+  if (currentStep && currentStep.type === "likert") {
+    removeLikingResponseForStepId(currentStep.stepId);
+  }
+
+  likingQuestionsStepIndex -= 1;
+  runLikingQuestionsStep();
+}
+
+function onLikingQuestionsNext() {
+  if (likingPendingResponse) return;
+  var step = LIKING_QUESTIONS_STEPS[likingQuestionsStepIndex];
+  if (step && step.type === "likert" && !hasLikingResponseForStep(step.stepId)) {
+    return;
+  }
+  if (likingQuestionsStepIndex >= LIKING_QUESTIONS_STEPS.length - 1) {
+    finishLikingQuestionsGame();
+    return;
+  }
+  advanceLikingQuestionsStep();
 }
 
 function confirmLikingPendingResponse() {
@@ -2639,6 +3101,7 @@ function confirmLikingPendingResponse() {
 
   var ts =
     likingQuestionsStartEpochMs == null ? 0 : Math.max(0, Date.now() - likingQuestionsStartEpochMs);
+  removeLikingResponseForStepId(step.stepId);
   likingQuestionsCollect.responses.push({
     stepId: step.stepId,
     value: likingPendingResponse.value,
@@ -2647,12 +3110,13 @@ function confirmLikingPendingResponse() {
   });
 
   clearLikingPendingResponse();
-  window.setTimeout(advanceLikingQuestionsStep, 150);
+  advanceLikingQuestionsStep();
 }
 
 function onLikertAnswerChangePressed() {
   clearLikingPendingResponse();
   resetLikertFaceSelection();
+  updateLikingQuestionsNavButtons();
 }
 
 function finishLikingQuestionsGame() {
@@ -2662,7 +3126,7 @@ function finishLikingQuestionsGame() {
   var page = document.getElementById("pageLikingQuestions");
   if (page) page.style.display = "none";
   document.body.classList.remove("liking-questions-active");
-  clickStart("pageLikingQuestions", "page6");
+  onFollowUpGameCompleted("liking_questions");
 }
 
 function advanceLikingQuestionsStep() {
@@ -2706,16 +3170,14 @@ function runLikingQuestionsStep() {
     return;
   }
 
-  img.src = step.src;
+  setLikingQuestionsImageSrc(img, step.src);
   if (step.type === "image") {
     setLikingQuestionsLikertOverlayVisible(false);
-    likingQuestionsStepTimeoutId = window.setTimeout(advanceLikingQuestionsStep, step.durationMs);
-    return;
-  }
-
-  if (step.type === "likert") {
+  } else if (step.type === "likert") {
     setLikingQuestionsLikertOverlayVisible(true);
+    restoreLikertFaceSelectionForStep(step.stepId);
   }
+  updateLikingQuestionsNavButtons();
 }
 
 function stopLikingQuestionsGame() {
@@ -2744,12 +3206,11 @@ function startLikingQuestionsGame() {
   var p5f = document.getElementById("page5finished");
   var pg = document.getElementById("pageGiftbox");
   var celebrate = document.getElementById("pageGiftboxCelebrate");
-  var likingPage = document.getElementById("pageLikingQuestions");
   if (p5) p5.style.display = "none";
   if (p5f) p5f.style.display = "none";
   if (pg) pg.style.display = "none";
   if (celebrate) celebrate.style.display = "none";
-  if (likingPage) likingPage.style.display = "flex";
+  showLikingQuestionsPage();
 
   document.body.classList.remove("game-play-active");
   document.body.classList.remove("page5-volcano-escape-active");
@@ -2759,6 +3220,7 @@ function startLikingQuestionsGame() {
   window.scrollTo(0, 0);
 
   runLikingQuestionsStep();
+  updateLikingQuestionsNavButtons();
 }
 
 function bindLikingQuestionsHandlers() {
@@ -2778,6 +3240,17 @@ function bindLikingQuestionsHandlers() {
   if (changeBtn && changeBtn.dataset.likingBound !== "1") {
     changeBtn.dataset.likingBound = "1";
     changeBtn.addEventListener(clickEventType, onLikertAnswerChangePressed);
+  }
+
+  var backBtn = document.getElementById("likingQuestionsBackBtn");
+  if (backBtn && backBtn.dataset.likingBound !== "1") {
+    backBtn.dataset.likingBound = "1";
+    backBtn.addEventListener(clickEventType, onLikingQuestionsBack);
+  }
+  var nextBtn = document.getElementById("likingQuestionsNextBtn");
+  if (nextBtn && nextBtn.dataset.likingBound !== "1") {
+    nextBtn.dataset.likingBound = "1";
+    nextBtn.addEventListener(clickEventType, onLikingQuestionsNext);
   }
 }
 
@@ -2867,30 +3340,44 @@ function buildExperimentCsvFromPayload(data) {
   }
 
   lines.push("");
-  lines.push("trial,click,timestamp_ms,grid_x,grid_y,kernel_y,reward_value,board_weight");
+  lines.push(
+    "trial,click_number,timestamp_ms,reward_density,scaled_reward,grid_x,grid_y,grid_number,board_weight,rock_height_px"
+  );
 
   var sh = data.searchHistory || {};
   var tc = sh.tscollect || [];
   var xc = sh.xcollect || [];
   var yc = sh.ycollect || [];
   var yk = sh.yKernelCollect || [];
+  var rh = sh.rockHeightPxCollect || [];
   var zc = sh.zcollect || [];
   var weightsByTrial = data.boardWeightByTrial || data.scale || [];
+  var envOrderList = data.envOrder || [];
 
   for (var t = 0; t < tc.length; t++) {
     if (!tc[t]) continue;
     var trialWeight = weightsByTrial[t] != null ? weightsByTrial[t] : "";
+    var gridNumber = envOrderList[t] != null ? envOrderList[t] : "";
     for (var c = 0; c < tc[t].length; c++) {
+      var rewardVal = zc[t] && zc[t][c];
+      var rockHeight =
+        rh[t] && rh[t][c] != null
+          ? rh[t][c]
+          : rewardVal != null
+            ? getGridRockInkHeightPx(rewardVal)
+            : "";
       lines.push(
         [
           String(t),
           String(c),
           csvEscapeCell(tc[t][c]),
+          csvEscapeCell(yk[t] && yk[t][c]),
+          csvEscapeCell(rewardVal),
           csvEscapeCell(xc[t] && xc[t][c]),
           csvEscapeCell(yc[t] && yc[t][c]),
-          csvEscapeCell(yk[t] && yk[t][c]),
-          csvEscapeCell(zc[t] && zc[t][c]),
+          csvEscapeCell(gridNumber),
           csvEscapeCell(trialWeight),
+          csvEscapeCell(rockHeight),
         ].join(",")
       );
     }
@@ -3067,7 +3554,45 @@ function sessionPayloadHasSearchHistory(raw) {
   return Object.prototype.hasOwnProperty.call(raw.searchHistory, "tscollect");
 }
 
-function onDownloadSessionCsv() {
+var lastSessionCsvFilename = null;
+
+function sanitizeInitialsForFilename(initials) {
+  var s = (initials == null ? "" : String(initials)).trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+  return s || "XX";
+}
+
+function getLocalDateStamp(d) {
+  d = d || new Date();
+  var y = d.getFullYear();
+  var m = d.getMonth() + 1;
+  var day = d.getDate();
+  return y + "-" + (m < 10 ? "0" : "") + m + "-" + (day < 10 ? "0" : "") + day;
+}
+
+function allocateDailyCsvSequence(dateStamp) {
+  var key = "gridsearch-csv-day-count-" + dateStamp;
+  var n = parseInt(localStorage.getItem(key) || "0", 10);
+  if (isNaN(n)) n = 0;
+  n += 1;
+  try {
+    localStorage.setItem(key, String(n));
+  } catch (e) {}
+  return n;
+}
+
+function buildSessionCsvFilename(raw, opts) {
+  opts = opts || {};
+  if (!opts.forceNew && lastSessionCsvFilename) {
+    return lastSessionCsvFilename;
+  }
+  var init = sanitizeInitialsForFilename(raw && raw.initials);
+  var dateStamp = getLocalDateStamp(new Date());
+  var seq = allocateDailyCsvSequence(dateStamp);
+  lastSessionCsvFilename = init + "_" + dateStamp + "_" + seq + ".csv";
+  return lastSessionCsvFilename;
+}
+
+function loadSessionPayloadForExport() {
   var raw = null;
   if (typeof isrcUtils !== "undefined" && isrcUtils.data && sessionPayloadHasSearchHistory(isrcUtils.data)) {
     raw = isrcUtils.data;
@@ -3078,8 +3603,23 @@ function onDownloadSessionCsv() {
       if (stored) raw = JSON.parse(stored);
     } catch (e) {}
   }
+  return raw;
+}
+
+function appendCsvExportStatusToDebugOut(message, isError) {
+  var debugOut = document.getElementById("debug-out");
+  if (!debugOut) return;
+  var color = isError ? "#e07070" : "#6fcf6f";
+  debugOut.innerHTML =
+    (debugOut.innerHTML || "") + '<br><span style="color:' + color + '">' + message + "</span>";
+}
+
+function exportSessionCsv(raw, options) {
+  options = options || {};
   if (!raw || !sessionPayloadHasSearchHistory(raw)) {
-    alert("No session data found. Complete the study and tap Save and Finish first.");
+    if (!options.silent) {
+      alert("No session data found. Complete the study and tap Save and Finish first.");
+    }
     return;
   }
   var csv;
@@ -3087,49 +3627,77 @@ function onDownloadSessionCsv() {
     csv = buildExperimentCsvFromPayload(raw);
   } catch (e) {
     console.log(e);
-    alert("Could not build the CSV (data error). Check the console for details.");
+    if (!options.silent) {
+      alert("Could not build the CSV (data error). Check the console for details.");
+    } else {
+      appendCsvExportStatusToDebugOut("CSV export failed (data error).", true);
+      alert("Could not build the CSV. Check the console for details.");
+    }
     return;
   }
-  var uid = raw.uid != null ? String(raw.uid) : "unknown";
-  var ts = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-  var filename = "gridsearch-" + uid + "-" + ts + ".csv";
+
+  var filename = buildSessionCsvFilename(raw, { forceNew: options.forceNew });
+
+  function onWriteSuccess(fileEntry) {
+    var p =
+      fileEntry &&
+      ((fileEntry.toURL && fileEntry.toURL()) || fileEntry.nativeURL || fileEntry.fullPath);
+    if (options.silent) {
+      appendCsvExportStatusToDebugOut("CSV saved to Documents: " + filename, false);
+      console.log("CSV auto-exported:", filename, p || "");
+    } else {
+      alert("CSV saved to Files (On My iPad → GridSearch).\nFile: " + filename + (p ? "\n" + p : ""));
+    }
+  }
+
+  function onWriteError(err) {
+    console.log("writeTextFileCordova error:", err);
+    var errMsg = err && err.message ? err.message : String(err);
+    if (options.silent) {
+      appendCsvExportStatusToDebugOut("CSV export failed: " + errMsg, true);
+      alert("Could not save CSV to Documents. " + errMsg);
+      if (typeof navigator !== "undefined" && navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(csv).catch(function () {});
+      }
+      return;
+    }
+    alert(
+      "Could not save CSV to device storage. " + errMsg + " — copying CSV to clipboard as fallback."
+    );
+    if (typeof navigator !== "undefined" && navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(csv).catch(function () {});
+    }
+  }
+
+  function onFileApiTimeout(err) {
+    console.log("runWhenCordovaFileApiReady:", err);
+    if (options.silent) {
+      appendCsvExportStatusToDebugOut("CSV export failed: File API not ready.", true);
+    }
+    alert(
+      "File API not ready. " + (err && err.message ? err.message : "") + " — trying download fallback (may not work in-app)."
+    );
+    downloadTextFileAs(filename, csv, "text/csv;charset=utf-8");
+  }
+
   var isCordovaRuntime = typeof window !== "undefined" && !!window.cordova;
   if (isCordovaRuntime) {
     runWhenCordovaFileApiReady(
       function () {
-        writeTextFileCordova(
-          filename,
-          csv,
-          function (fileEntry) {
-            var p =
-              fileEntry &&
-              ((fileEntry.toURL && fileEntry.toURL()) || fileEntry.nativeURL || fileEntry.fullPath);
-            alert("CSV saved to Files (On My iPad → GridSearch).\nFile: " + filename + (p ? "\n" + p : ""));
-          },
-          function (err) {
-            console.log("writeTextFileCordova error:", err);
-            alert(
-              "Could not save CSV to device storage. " +
-                (err && err.message ? err.message : String(err)) +
-                " — copying CSV to clipboard as fallback."
-            );
-            if (typeof navigator !== "undefined" && navigator.clipboard && navigator.clipboard.writeText) {
-              navigator.clipboard.writeText(csv).catch(function () {});
-            }
-          }
-        );
+        writeTextFileCordova(filename, csv, onWriteSuccess, onWriteError);
       },
-      function (err) {
-        console.log("runWhenCordovaFileApiReady:", err);
-        alert(
-          "File API not ready. " + (err && err.message ? err.message : "") + " — trying download fallback (may not work in-app)."
-        );
-        downloadTextFileAs(filename, csv, "text/csv;charset=utf-8");
-      }
+      onFileApiTimeout
     );
     return;
   }
   downloadTextFileAs(filename, csv, "text/csv;charset=utf-8");
+  if (options.silent) {
+    appendCsvExportStatusToDebugOut("CSV downloaded: " + filename, false);
+  }
+}
+
+function onDownloadSessionCsv() {
+  exportSessionCsv(loadSessionPayloadForExport(), { silent: false, source: "manual" });
 }
 
 function debugData() {
@@ -3147,6 +3715,7 @@ function senddata() {
     yKernelCollect: yKernelCollect,
     zcollect: zcollect,
     zcollectScaled: zcollectScaled,
+    rockHeightPxCollect: rockHeightPxCollect,
   };
 
   saveDataArray = {
@@ -3181,6 +3750,9 @@ function senddata() {
 
   try {
     isrcUtils.SaveAndEnd(saveDataArray);
+    if (typeof isrcUtils !== "undefined" && isrcUtils.data) {
+      exportSessionCsv(isrcUtils.data, { silent: true, source: "auto" });
+    }
   } catch (e) {
     console.log(e);
   } finally {
@@ -3244,9 +3816,12 @@ function resetGridSearchSession() {
   scorecurrent = 0;
   reward = 0.0;
   gridStartEpochMs = null;
+  lastSessionCsvFilename = null;
   giftboxCollect = { timestamps: [] };
   giftboxStartEpochMs = null;
   followUpGameAssignment = null;
+  followUpSequence = [];
+  followUpSequenceIndex = 0;
   likingQuestionsCollect = { responses: [] };
   likingQuestionsStepIndex = 0;
   likingQuestionsStartEpochMs = null;
@@ -3288,6 +3863,7 @@ function resetGridSearchSession() {
     yKernelCollect[i] = [];
     zcollect[i] = [];
     zcollectScaled[i] = [];
+    rockHeightPxCollect[i] = [];
     initcollect[i] = [];
   }
 }

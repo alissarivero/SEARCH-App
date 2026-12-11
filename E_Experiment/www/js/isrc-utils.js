@@ -344,7 +344,7 @@ var isrcUtils = {
         if (debugOut) {
             debugOut.innerHTML =
                 (debugOut.innerHTML || "") +
-                '<br><span style="color:#6fcf6f">Session saved locally. Use Download CSV to export.</span>';
+                '<br><span style="color:#6fcf6f">Session saved locally.</span>';
         }
     },
 
